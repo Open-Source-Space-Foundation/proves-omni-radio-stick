@@ -103,6 +103,7 @@ def receptions(packets, counts):
                 "t": t,
                 "frame": (stamp, frame),
                 "site": (station, lat, lon),
+                "user": s.get("userId"),
                 "chip": s.get("radioChip"),
                 "tune": s["frequency_offset"] + (s.get("f_doppler") or 0),
                 "fe": m["frequency_error"],
