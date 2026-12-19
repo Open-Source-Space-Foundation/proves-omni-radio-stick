@@ -1,0 +1,599 @@
+{
+  "LoRa2040": {
+    "RX": [
+      [
+        "J1.1",
+        "C8.1",
+        "C8.2",
+        "U2.5",
+        "U2.3",
+        "U3.6",
+        "U3.4",
+        "U1.21"
+      ],
+      [
+        "J1.1",
+        "C8.1",
+        "C8.2",
+        "U2.5",
+        "U2.3",
+        "U3.6",
+        "U3.3",
+        "U1.22"
+      ]
+    ],
+    "TX": [
+      [
+        "U1.23",
+        "U3.1",
+        "U3.8",
+        "U2.1",
+        "U2.5",
+        "C8.2",
+        "C8.1",
+        "J1.1"
+      ]
+    ],
+    "ground_subset": [
+      "C1.1",
+      "C14.1",
+      "C15.1",
+      "C2.1",
+      "J1.2",
+      "U2.2",
+      "U3.10",
+      "U3.2",
+      "U3.5",
+      "U3.7",
+      "U3.9"
+    ],
+    "nets": {
+      "/RF_DIO2": [
+        "R4.1",
+        "U1.12"
+      ],
+      "/RF_SW_PWR": [
+        "R3.2",
+        "U5.15"
+      ],
+      "Net-(J1-In)": [
+        "C8.1",
+        "J1.1"
+      ],
+      "Net-(U1-RFI_N)": [
+        "U1.22",
+        "U3.3"
+      ],
+      "Net-(U1-RFI_P)": [
+        "U1.21",
+        "U3.4"
+      ],
+      "Net-(U1-RFO)": [
+        "L1.2",
+        "U1.23",
+        "U3.1"
+      ],
+      "Net-(U1-VR_PA)": [
+        "C1.2",
+        "C2.2",
+        "L1.1",
+        "U1.24"
+      ],
+      "Net-(U2-CTRL)": [
+        "C14.2",
+        "R4.2",
+        "U2.6"
+      ],
+      "Net-(U2-RF1)": [
+        "U2.3",
+        "U3.6"
+      ],
+      "Net-(U2-RF2)": [
+        "U2.1",
+        "U3.8"
+      ],
+      "Net-(U2-RFIN)": [
+        "C8.2",
+        "U2.5"
+      ],
+      "Net-(U2-VDD)": [
+        "C15.2",
+        "R3.1",
+        "U2.4"
+      ]
+    },
+    "parts": {
+      "C1": {
+        "description": "Multilayer ceramic capacitors X5R \u00b110%, 16V",
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_C_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "47nF"
+      },
+      "C14": {
+        "description": "Unpolarized capacitor, small symbol",
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_C_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "1nF"
+      },
+      "C15": {
+        "description": "Unpolarized capacitor, small symbol",
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_C_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "1nF"
+      },
+      "C2": {
+        "description": "Multilayer ceramic capacitors COG \u00b15%, 50V",
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_C_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "47pF"
+      },
+      "C8": {
+        "description": "Multilayer ceramic capacitors COG \u00b15%, 50V",
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_C_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "39pF"
+      },
+      "J1": {
+        "description": "coaxial connector (BNC, SMA, SMB, SMC, Cinch/RCA, LEMO, ...)",
+        "dnp": false,
+        "footprint": "Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "u.FL"
+      },
+      "L1": {
+        "description": "FIXED IND 47NH 210MA 1.08OHM SMD",
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_L_0402",
+        "identity": {
+          "Part Number": "LQW15AN47NJ00D"
+        },
+        "value": "47nH"
+      },
+      "R3": {
+        "description": null,
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_R_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "100"
+      },
+      "R4": {
+        "description": null,
+        "dnp": false,
+        "footprint": "custom-footprints:sx126x_R_0201",
+        "identity": {
+          "Part Number": ""
+        },
+        "value": "100"
+      },
+      "U1": {
+        "description": "150 MHz to 960 MHz Low Power Long Range Transceiver, 22dBm output power, spreading factor from 5 to 12, LoRA, QFN-24",
+        "dnp": false,
+        "footprint": "custom-footprints:VQFN24_4X4MM_SX126x",
+        "identity": {
+          "Part Number": "SX1262IMLTRT"
+        },
+        "value": "SX1262IMLTRT"
+      },
+      "U2": {
+        "description": "SPDT DC-9GHz switch, 45dB isolation at 960MHz, PG-TSNP-6-10",
+        "dnp": false,
+        "footprint": "Package_LGA:Infineon_PG-TSNP-6-10_0.7x1.1mm_0.7x1.1mm_P0.4mm",
+        "identity": {
+          "Part Number": "BGS12WN6E6327"
+        },
+        "value": "BGS12WN6E6327"
+      },
+      "U3": {
+        "description": "868MHz/915MHz Sub-GHz Impedance Matched Filter integrated passive for Semtech SX1261, SX1262, LLCC68",
+        "dnp": false,
+        "footprint": "custom-footprints:0900FM15K0039",
+        "identity": {
+          "Part Number": "0900FM15K0039001E"
+        },
+        "value": "0900FM15K0039001E"
+      },
+      "U5": {
+        "description": "IC MCU 32BIT EXT MEM 56QFN",
+        "dnp": false,
+        "footprint": "Package_DFN_QFN:QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm",
+        "identity": {
+          "Part Number": "SC0914"
+        },
+        "value": "RP2040"
+      }
+    },
+    "pins": {
+      "C1.1": [
+        "",
+        "passive"
+      ],
+      "C1.2": [
+        "",
+        "passive"
+      ],
+      "C14.1": [
+        "",
+        "passive"
+      ],
+      "C14.2": [
+        "",
+        "passive"
+      ],
+      "C15.1": [
+        "",
+        "passive"
+      ],
+      "C15.2": [
+        "",
+        "passive"
+      ],
+      "C2.1": [
+        "",
+        "passive"
+      ],
+      "C2.2": [
+        "",
+        "passive"
+      ],
+      "C8.1": [
+        "",
+        "passive"
+      ],
+      "C8.2": [
+        "",
+        "passive"
+      ],
+      "J1.1": [
+        "In_1",
+        "passive"
+      ],
+      "J1.2": [
+        "Ext_2",
+        "passive"
+      ],
+      "L1.1": [
+        "1_1",
+        "passive"
+      ],
+      "L1.2": [
+        "2_2",
+        "passive"
+      ],
+      "R3.1": [
+        "",
+        "passive"
+      ],
+      "R3.2": [
+        "",
+        "passive"
+      ],
+      "R4.1": [
+        "",
+        "passive"
+      ],
+      "R4.2": [
+        "",
+        "passive"
+      ],
+      "U1.12": [
+        "DIO2_12",
+        "bidirectional"
+      ],
+      "U1.21": [
+        "RFI_P_21",
+        "input"
+      ],
+      "U1.22": [
+        "RFI_N_22",
+        "input"
+      ],
+      "U1.23": [
+        "RFO_23",
+        "output"
+      ],
+      "U1.24": [
+        "VR_PA_24",
+        "power_out"
+      ],
+      "U2.1": [
+        "RF2_1",
+        "passive"
+      ],
+      "U2.2": [
+        "GND_2",
+        "power_in"
+      ],
+      "U2.3": [
+        "RF1_3",
+        "passive"
+      ],
+      "U2.4": [
+        "VDD_4",
+        "power_in"
+      ],
+      "U2.5": [
+        "RFIN_5",
+        "passive"
+      ],
+      "U2.6": [
+        "CTRL_6",
+        "input"
+      ],
+      "U3.1": [
+        "RFO_1",
+        "passive"
+      ],
+      "U3.10": [
+        "GND_10",
+        "passive"
+      ],
+      "U3.2": [
+        "GND_2",
+        "power_in"
+      ],
+      "U3.3": [
+        "RFI_N_3",
+        "passive"
+      ],
+      "U3.4": [
+        "RFI_P_4",
+        "passive"
+      ],
+      "U3.5": [
+        "GND_5",
+        "passive"
+      ],
+      "U3.6": [
+        "SW_RFI_6",
+        "passive"
+      ],
+      "U3.7": [
+        "GND_7",
+        "passive"
+      ],
+      "U3.8": [
+        "SW_RFO_8",
+        "passive"
+      ],
+      "U3.9": [
+        "GND_9",
+        "passive"
+      ],
+      "U5.15": [
+        "GPIO12_15",
+        "bidirectional"
+      ]
+    }
+  },
+  "V3": {
+    "RX": [
+      [
+        "J2.1",
+        "C7.2",
+        "C7.1",
+        "U3.21"
+      ]
+    ],
+    "TX": [
+      [
+        "U3.21",
+        "C7.1",
+        "C7.2",
+        "J2.1"
+      ]
+    ],
+    "ground_subset": [
+      "J2.2",
+      "L2.2",
+      "R11.1",
+      "R12.1"
+    ],
+    "nets": {
+      "/RF_ANT": [
+        "C7.2",
+        "J2.1",
+        "L2.1"
+      ],
+      "Net-(U3-ANT)": [
+        "C7.1",
+        "U3.21"
+      ],
+      "RF1_RX_EN": [
+        "R11.2",
+        "U1.26",
+        "U3.6"
+      ],
+      "RF1_TX_EN": [
+        "R12.2",
+        "U1.25",
+        "U3.7"
+      ],
+      "RF_PWR_EN": [
+        "R95.1",
+        "U1.1",
+        "U19.3"
+      ]
+    },
+    "parts": {
+      "C7": {
+        "description": "100pF C0G 50V DC block",
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546"
+        },
+        "value": "100pF"
+      },
+      "J2": {
+        "description": "coaxial connector (BNC, SMA, SMB, SMC, Cinch/RCA, LEMO, ...)",
+        "dnp": false,
+        "footprint": "Connector_Coaxial:SMA_Amphenol_132134_Vertical",
+        "identity": {
+          "LCSC Part": "C3174425",
+          "MPN": "132134"
+        },
+        "value": "SMA antenna"
+      },
+      "L2": {
+        "description": "ESD shunt / DC return",
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C86138",
+          "MPN": "LQW18ANR12G00D"
+        },
+        "value": "120nH"
+      },
+      "R11": {
+        "description": "10k 0603",
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R12": {
+        "description": "10k 0603",
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R95": {
+        "description": "10k 0402, RF_PWR_EN pull-up (radio ON by default)",
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "U1": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_QFP:LQFP-100_14x14mm_P0.5mm",
+        "identity": {
+          "LCSC Part": "C5270999",
+          "MPN": "STM32U575VIT6"
+        },
+        "value": "STM32U575VIT6"
+      },
+      "U19": {
+        "description": "5.5V 2A 52mOhm load switch, adjustable rise time (CT), QOD, SOT23-6",
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-23-6",
+        "identity": {
+          "LCSC Part": "C131941",
+          "MPN": "TPS22918DBVR"
+        },
+        "value": "TPS22918DBVR"
+      },
+      "U3": {
+        "description": null,
+        "dnp": false,
+        "footprint": "easyeda2kicad:WIRELM-SMD_E22-400M30S",
+        "identity": {
+          "LCSC Part": "C411292",
+          "MPN": "E22-400M30S"
+        },
+        "value": "E22-400M30S"
+      }
+    },
+    "pins": {
+      "C7.1": [
+        "",
+        "passive"
+      ],
+      "C7.2": [
+        "",
+        "passive"
+      ],
+      "J2.1": [
+        "In_1",
+        "passive"
+      ],
+      "J2.2": [
+        "Ext_2",
+        "passive"
+      ],
+      "L2.1": [
+        "1_1",
+        "passive"
+      ],
+      "L2.2": [
+        "2_2",
+        "passive"
+      ],
+      "R11.1": [
+        "1_1",
+        "passive"
+      ],
+      "R11.2": [
+        "2_2",
+        "passive"
+      ],
+      "R12.1": [
+        "1_1",
+        "passive"
+      ],
+      "R12.2": [
+        "2_2",
+        "passive"
+      ],
+      "R95.1": [
+        "",
+        "passive"
+      ],
+      "U1.1": [
+        "PE2_1",
+        "bidirectional"
+      ],
+      "U1.25": [
+        "PA2_25",
+        "bidirectional"
+      ],
+      "U1.26": [
+        "PA3_26",
+        "bidirectional"
+      ],
+      "U19.3": [
+        "ON_3",
+        "input"
+      ],
+      "U3.21": [
+        "ANT_21",
+        "passive"
+      ],
+      "U3.6": [
+        "RXEN_6",
+        "input"
+      ],
+      "U3.7": [
+        "TXEN_7",
+        "input"
+      ]
+    }
+  }
+}

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Which RF paths can KiCad prove? · PROVES</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1050px;padding:4vw 22px;color:#143243;background:#f5f6ef;font:16px/1.5 system-ui,sans-serif}
+h1,h2,p{margin:0 0 12px}h1{font-size:clamp(30px,5vw,56px);line-height:1.08;letter-spacing:-.04em}h2{font-size:20px}small,summary,button{font-weight:650}
+header{border-top:4px solid #143243;padding-top:14px}header small{display:block;letter-spacing:.14em;margin-bottom:20px}strong{color:#99400c}
+nav,section,.route,.strip{display:flex;gap:12px;flex-wrap:wrap}nav{justify-content:space-between;margin:26px 0 10px}
+button{font:inherit;font-weight:600;border:1px solid #9baea9;background:transparent;padding:9px 15px;border-radius:5px;cursor:pointer;color:inherit}
+button[aria-pressed=true]{background:#143243;color:white}button:hover{border-color:#143243}
+main{background:white;border:1px solid #c8d2cb;padding:clamp(14px,3vw,32px);border-radius:8px}
+.route{align-items:center;gap:6px;margin:20px 0;flex-wrap:nowrap;color:#006955}
+.node{padding:14px 5px;flex:1;text-align:center;background:#e1f5ed;border-top:3px solid currentColor;border-radius:4px}
+.node.rule{background:#fff1dd;color:#90430d}.node b{display:block;font-size:17px}.node span{display:block;font:14px/1.6 monospace}
+section{margin:22px 0}article{flex:1;min-width:min(245px,100%);border-top:1px solid #bdcfc6;padding:12px 0 0}
+code,pre{font:14px/1.7 ui-monospace,monospace;overflow-wrap:anywhere;white-space:pre-wrap}summary{cursor:pointer;padding:9px 0}details{border-top:1px solid #bdcfc6}
+a{color:#006955}footer{margin:18px 0;font-size:14px}select{font:inherit;padding:5px;max-width:100%}
+@media(max-width:750px){.route{flex-direction:column;gap:2px}.node{width:100%;padding:7px}.arrow{transform:rotate(90deg)}}
+</style>
+<header><small>PROVES &nbsp; / &nbsp; OMNI RADIO STICK &nbsp; / &nbsp; RF RESEARCH</small>
+<h1>Which RF paths can KiCad prove?</h1>
+<p><strong>V4 source still needed.</strong> These two public boards show where wiring ends and part knowledge begins. Neither represents the new omni design.</p></header>
+<nav><div><button data-board="V3">PROVES V3</button> <button data-board="LoRa2040">LoRa2040</button></div>
+<div><button data-mode="RX">Receive</button> <button data-mode="TX">Transmit</button></div></nav>
+<main><div aria-live="polite" id="view"></div>
+<details><summary>Inspect exported nets and return pins</summary><pre id="nets"></pre></details>
+<details><summary>Compare with the hand-written omni model</summary>
+<p id="baseline"></p>
+<p>The distributed station uses one SX1268 with scheduled mode changes. The old two-radio split needs review. No omni hardware path has been verified.</p>
+<a href="https://github.com/Open-Source-Space-Foundation/proves-omni-radio-stick/blob/f344eeb7af80c3e751ce14cc9d4670f071d08c88/verification/verify_omni_stick.py#L165-L224">Baseline code</a> · <a href="https://github.com/Open-Source-Space-Foundation/proves-omni-radio-stick/issues/20#issuecomment-7876511168">Product decision</a></details>
+<details><summary>Explore the drift checks</summary>
+<label>Change in a copy of the export &nbsp; <select id="trial"></select></label><p id="outcome" aria-live="polite"></p>
+<p>Recorded experiment results from trace_rf.py. This viewer does not run KiCad.</p></details>
+</main><footer>Sources &nbsp; <a href="https://github.com/proveskit/proves-radio-stick/blob/98f21dee29b1cbf9f76ed3e1a0cf3188468ff3e4/proves_radio_stick_V3/proves_radio_stick_V3.kicad_sch">V3 schematic</a> · <a href="https://www.cdebyte.com/products/E22-400M30S/2">Ebyte pins</a> · <a href="https://github.com/maholli/lora2040/blob/9aea333fa28cc34e5e3df0f891b31c5ea3c8509e/board/lora2040.kicad_sch">LoRa2040 schematic</a> · <a href="https://www.infineon.com/dgdl/Infineon-BGS12WN6-DataSheet-v02_08-EN.pdf?fileId=5546d4626b2d8e69016b89d2b3334727">Infineon switch</a> · <a href="https://www.johansontechnology.com/docs/4477/IPD-0900FM15K0039001E.pdf">Johanson filter</a></footer>
+<script>
+const evidence={"LoRa2040":{"RX":[["J1.1","C8.1","C8.2","U2.5","U2.3","U3.6","U3.4","U1.21"],["J1.1","C8.1","C8.2","U2.5","U2.3","U3.6","U3.3","U1.22"]],"TX":[["U1.23","U3.1","U3.8","U2.1","U2.5","C8.2","C8.1","J1.1"]],"ground_subset":["C1.1","C14.1","C15.1","C2.1","J1.2","U2.2","U3.10","U3.2","U3.5","U3.7","U3.9"],"nets":{"/RF_DIO2":["R4.1","U1.12"],"/RF_SW_PWR":["R3.2","U5.15"],"Net-(J1-In)":["C8.1","J1.1"],"Net-(U1-RFI_N)":["U1.22","U3.3"],"Net-(U1-RFI_P)":["U1.21","U3.4"],"Net-(U1-RFO)":["L1.2","U1.23","U3.1"],"Net-(U1-VR_PA)":["C1.2","C2.2","L1.1","U1.24"],"Net-(U2-CTRL)":["C14.2","R4.2","U2.6"],"Net-(U2-RF1)":["U2.3","U3.6"],"Net-(U2-RF2)":["U2.1","U3.8"],"Net-(U2-RFIN)":["C8.2","U2.5"],"Net-(U2-VDD)":["C15.2","R3.1","U2.4"]}},"V3":{"RX":[["J2.1","C7.2","C7.1","U3.21"]],"TX":[["U3.21","C7.1","C7.2","J2.1"]],"ground_subset":["J2.2","L2.2","R11.1","R12.1"],"nets":{"/RF_ANT":["C7.2","J2.1","L2.1"],"Net-(U3-ANT)":["C7.1","U3.21"],"RF1_RX_EN":["R11.2","U1.26","U3.6"],"RF1_TX_EN":["R12.2","U1.25","U3.7"],"RF_PWR_EN":["R95.1","U1.1","U19.3"]}}};
+let board='V3',mode='RX';
+const el=id=>document.getElementById(id);
+function render(){
+ document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.board||b.dataset.mode)===(b.dataset.board?board:mode))));
+ const v=board==='V3', rx=mode==='RX', d=evidence[board];
+ const stages=v?[['SMA','J2.1'],['100 pF','C7.2 ↔ 1'],['E22 module','U3.21',1]]:
+ [['u.FL','J1.1'],['39 pF','C8.1 ↔ 2'],['Switch',rx?'U2.5 ↔ 3':'U2.5 ↔ 1',1],['Match / filter',rx?'U3.6 ↔ 4,3':'U3.8 ↔ 1',1],['SX1262',rx?'U1.21,22':'U1.23']];
+ const title=v?'Shared antenna path · E22-400M30S':'Switched path · 862–928 MHz filter';
+ const control=v?(rx?'RXEN high, TXEN low. PA3 on U1.26 drives U3.6.':'TXEN high, RXEN low. PA2 on U1.25 drives U3.7.')+' Both enables have 10 kΩ pull-downs. Internal routing is opaque.':
+ (rx?'CTRL low selects RF1. Both input pins form one differential port.':'CTRL high selects RF2. The output returns through the common port.')+' Assumes U2 is powered. DIO2 reaches CTRL through R4.';
+ const side=v?'L2 (120 nH) runs from the SMA node to ground. The schematic calls it an ESD shunt and DC return. C7 is the series DC block.':
+ 'L1 (47 nH) connects RFO to VR_PA, where C1 and C2 return to ground. Keep this branch with the TX circuit for review. U3 contains both matching paths.';
+ el('view').innerHTML='<h2>'+title+'</h2><p>Follow the arrows for '+(rx?'reception':'transmission')+'. Amber blocks use manufacturer pin definitions or switching rules.</p><div class="route">'+
+ (rx?stages:stages.reverse()).map(([label,pins,rule])=>'<div class="node '+(rule?'rule':'')+'"><b>'+label+'</b><span>'+pins+'</span></div>').join('<span class="arrow">→</span>')+'</div>'+
+ '<code>'+d[mode].map(path=>path.join(' → ')).join('<br>')+'</code><section><article><h2>Selected state</h2>'+control+'</article><article><h2>Off the series path</h2>'+side+'</article></section>';
+ el('nets').textContent=Object.entries(d.nets).map(([name,pins])=>name+'   '+pins.join('  ')).join('\n')+'\nGND (subset)   '+d.ground_subset.join('  ');
+ el('baseline').textContent=rx?'V0 receive sequence · Pigtail → optional PA bypass → stub + GDT → preselector → T/R switch → limiter → LNA1 → SAW → optional LNA2 → splitter → SX1268.':'V0 transmit budget · SX1268 output minus match, switch, preselector and stub losses at the connector. Subtraction alone cannot determine order.';
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{board=b.dataset.board||board;mode=b.dataset.mode||mode;render()});
+const trials=['V3 · change C7 value','V3 · mark C7 DNP','V3 · remove L2 connection','V3 · move TX control','LoRa2040 · disconnect RF1','LoRa2040 · lose RX leg','V3 · renumber net code'];
+trials.forEach((x,i)=>el('trial').add(new Option(x,i)));
+el('trial').onchange=()=>el('outcome').textContent=el('trial').value==='6'?'Ignored. Pin membership is unchanged.':'Detected. The candidate differs from the reviewed snapshot or loses a required route.';
+el('trial').onchange();render();
+</script></html>
