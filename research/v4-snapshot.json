@@ -1,0 +1,2300 @@
+{
+  "V4": {
+    "RX": [
+      [
+        "J2.1",
+        "L509.2",
+        "L509.1",
+        "L508.2",
+        "L508.1",
+        "U507.2",
+        "U507.4",
+        "FL501.2",
+        "FL501.5",
+        "C544.1",
+        "C544.2",
+        "U508.2",
+        "U508.7",
+        "C547.1",
+        "C547.2",
+        "R533.1",
+        "R533.2",
+        "R535.1",
+        "R535.2",
+        "C548.1",
+        "C548.2",
+        "L511.1",
+        "L511.2",
+        "U501.29"
+      ]
+    ],
+    "TX": [
+      [
+        "U501.28",
+        "L503.1",
+        "L503.2",
+        "C512.1",
+        "C512.2",
+        "L504.1",
+        "L504.2",
+        "L505.1",
+        "L505.2",
+        "R511.1",
+        "R511.2",
+        "C517.1",
+        "C517.2",
+        "L506.1",
+        "L506.2",
+        "U502.4",
+        "U502.14",
+        "C526.1",
+        "C526.2",
+        "U504.1",
+        "U504.4",
+        "U507.8",
+        "U507.2",
+        "L508.1",
+        "L508.2",
+        "L509.1",
+        "L509.2",
+        "J2.1"
+      ]
+    ],
+    "ground_subset": [
+      "C513.2",
+      "C515.2",
+      "C516.2",
+      "C518.2",
+      "C519.2",
+      "C525.2",
+      "C527.2",
+      "C539.2",
+      "C540.2",
+      "C541.2",
+      "C542.2",
+      "C543.2",
+      "C549.2",
+      "C551.2",
+      "FL501.1",
+      "FL501.3",
+      "FL501.4",
+      "FL501.6",
+      "FL502.1",
+      "FL502.3",
+      "FL502.4",
+      "FL502.6",
+      "J2.2",
+      "L2.2",
+      "Q501.2",
+      "R12.1",
+      "R510.2",
+      "R512.2",
+      "R516.2",
+      "R518.2",
+      "R519.2",
+      "R521.2",
+      "R523.2",
+      "R524.2",
+      "R527.2",
+      "R529.2",
+      "R534.2",
+      "R536.2",
+      "R537.2",
+      "R538.2",
+      "R542.2",
+      "R546.2",
+      "U504.2",
+      "U504.5",
+      "U507.1",
+      "U507.3",
+      "U507.9",
+      "U508.9",
+      "U509.2",
+      "U510.2",
+      "U511.3"
+    ],
+    "nets": {
+      "/RF/CPL_FWD": [
+        "R516.1",
+        "R517.1",
+        "U504.6"
+      ],
+      "/RF/CPL_REV": [
+        "R521.1",
+        "R522.1",
+        "U504.3"
+      ],
+      "/RF/FWD_PAD": [
+        "C530.1",
+        "R517.2",
+        "R518.1"
+      ],
+      "/RF/FWD_RF": [
+        "C530.2",
+        "R519.1",
+        "U505.6"
+      ],
+      "/RF/LNA_IN": [
+        "C544.2",
+        "U508.2"
+      ],
+      "/RF/LNA_OUT_DC": [
+        "C547.2",
+        "FL502.2",
+        "R533.1",
+        "TP505.1"
+      ],
+      "/RF/LNA_RFOUT": [
+        "C547.1",
+        "L510.2",
+        "U508.7"
+      ],
+      "/RF/LNA_SD": [
+        "R531.1",
+        "R532.2",
+        "U501.11"
+      ],
+      "/RF/LNA_SD_R": [
+        "R531.2",
+        "U508.6"
+      ],
+      "/RF/LPF_M": [
+        "C542.1",
+        "L508.2",
+        "L509.1"
+      ],
+      "/RF/LR_RFI": [
+        "L511.2",
+        "U501.29"
+      ],
+      "/RF/LR_RFO": [
+        "L502.2",
+        "L503.1",
+        "U501.27",
+        "U501.28"
+      ],
+      "/RF/LR_RX_IN": [
+        "C548.1",
+        "R535.2",
+        "R536.1",
+        "TP506.1"
+      ],
+      "/RF/LR_TX_OUT": [
+        "C516.1",
+        "L505.2",
+        "R510.1",
+        "R511.1",
+        "TP501.1"
+      ],
+      "/RF/LR_VR_PA": [
+        "C507.1",
+        "C508.1",
+        "C509.1",
+        "L502.1",
+        "L512.1",
+        "U501.1"
+      ],
+      "/RF/PA_EN": [
+        "Q501.1",
+        "R538.1",
+        "TP508.1",
+        "U505.1",
+        "U506.1",
+        "U509.4"
+      ],
+      "/RF/PA_IN_M": [
+        "C517.2",
+        "C518.1",
+        "L506.1"
+      ],
+      "/RF/PA_IN_PAD": [
+        "C517.1",
+        "R511.2",
+        "R512.1"
+      ],
+      "/RF/PA_OUT_M": [
+        "C526.2",
+        "C527.1",
+        "TP503.1",
+        "U504.1"
+      ],
+      "/RF/PA_PWR_EN": [
+        "R546.1",
+        "U503.3",
+        "U511.4"
+      ],
+      "/RF/PA_RFIN": [
+        "C519.1",
+        "L506.2",
+        "TP502.1",
+        "U502.4",
+        "U502.5"
+      ],
+      "/RF/PA_RFOUT": [
+        "C525.1",
+        "C526.1",
+        "L507.2",
+        "U502.14",
+        "U502.15",
+        "U502.16"
+      ],
+      "/RF/PA_VCC": [
+        "C520.1",
+        "C521.1",
+        "C522.1",
+        "C523.1",
+        "C524.1",
+        "C529.1",
+        "L507.1",
+        "R514.1",
+        "TP507.1",
+        "U502.1",
+        "U503.5",
+        "U503.6"
+      ],
+      "/RF/REV_PAD": [
+        "C534.1",
+        "R522.2",
+        "R523.1"
+      ],
+      "/RF/REV_RF": [
+        "C534.2",
+        "R524.1",
+        "U506.6"
+      ],
+      "/RF/RF_LR_TX": [
+        "R537.1",
+        "U501.10",
+        "U509.3"
+      ],
+      "/RF/RXM1": [
+        "C548.2",
+        "C549.1",
+        "L511.1"
+      ],
+      "/RF/RX_POST": [
+        "FL502.5",
+        "R533.2",
+        "R534.1",
+        "R535.1"
+      ],
+      "/RF/SAW_OUT": [
+        "C544.1",
+        "FL501.5"
+      ],
+      "/RF/SW_ANT": [
+        "C541.1",
+        "L508.1",
+        "TP504.1",
+        "U507.2"
+      ],
+      "/RF/SW_CTRL": [
+        "C539.1",
+        "Q501.3",
+        "R526.2",
+        "R527.1",
+        "U507.5"
+      ],
+      "/RF/SW_EN": [
+        "C540.1",
+        "R528.2",
+        "R529.1",
+        "U507.6"
+      ],
+      "/RF/SW_RX": [
+        "FL501.2",
+        "U507.4"
+      ],
+      "/RF/SW_TX": [
+        "U504.4",
+        "U507.8"
+      ],
+      "/RF/TOT_DIS": [
+        "D501.1",
+        "R540.2"
+      ],
+      "/RF/TOT_RC": [
+        "C551.1",
+        "D501.2",
+        "R539.2",
+        "U510.3"
+      ],
+      "/RF/TOT_REF": [
+        "R541.2",
+        "R542.1",
+        "R544.1",
+        "U510.1"
+      ],
+      "/RF/TXM1": [
+        "C512.1",
+        "L503.2"
+      ],
+      "/RF/TXM2": [
+        "C512.2",
+        "C513.1",
+        "C514.1",
+        "L504.1"
+      ],
+      "/RF/TXM3": [
+        "C514.2",
+        "C515.1",
+        "L504.2",
+        "L505.1"
+      ],
+      "RF1_TX_EN": [
+        "R12.2",
+        "R539.1",
+        "R540.1",
+        "U1.25",
+        "U509.1",
+        "U511.1"
+      ],
+      "RF_ANT": [
+        "C543.1",
+        "J2.1",
+        "L2.1",
+        "L509.2"
+      ],
+      "RF_PWR_EN": [
+        "R95.1",
+        "U1.1",
+        "U19.3"
+      ],
+      "RF_TOT_OK": [
+        "R543.2",
+        "R544.2",
+        "U1.60",
+        "U509.6",
+        "U510.4",
+        "U511.2"
+      ],
+      "RF_VCC": [
+        "C4.1",
+        "C5.1",
+        "C528.1",
+        "C6.1",
+        "U19.5",
+        "U19.6",
+        "U503.1"
+      ]
+    },
+    "parallel": {
+      "L504": "C514"
+    },
+    "parts": {
+      "C4": {
+        "description": "100uF 10V X5R 1210 Murata GRM32ER61A107ME20L",
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_1210_3225Metric",
+        "identity": {
+          "LCSC Part": "C84455"
+        },
+        "value": "100uF 10V"
+      },
+      "C5": {
+        "description": "10uF capacitor",
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C19702"
+        },
+        "value": "10uF"
+      },
+      "C507": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1567",
+          "MPN": "0402CG470J500NT"
+        },
+        "value": "47pF"
+      },
+      "C508": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1567",
+          "MPN": "0402CG470J500NT"
+        },
+        "value": "47pF"
+      },
+      "C509": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1523",
+          "MPN": "0402B102K500NT"
+        },
+        "value": "1nF"
+      },
+      "C512": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1567",
+          "MPN": "0402CG470J500NT"
+        },
+        "value": "47pF"
+      },
+      "C513": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1548",
+          "MPN": "0402CG150J500NT"
+        },
+        "value": "15pF"
+      },
+      "C514": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C76907",
+          "MPN": "GJM1555C1H3R9BB01D"
+        },
+        "value": "3.9pF"
+      },
+      "C515": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C161336",
+          "MPN": "GJM1555C1H8R2BB01D"
+        },
+        "value": "8.2pF"
+      },
+      "C516": {
+        "description": null,
+        "dnp": true,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {},
+        "value": "DNP"
+      },
+      "C517": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C518": {
+        "description": null,
+        "dnp": true,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {},
+        "value": "DNP"
+      },
+      "C519": {
+        "description": null,
+        "dnp": true,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {},
+        "value": "DNP"
+      },
+      "C520": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C521": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1523",
+          "MPN": "0402B102K500NT"
+        },
+        "value": "1nF"
+      },
+      "C522": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1525"
+        },
+        "value": "100nF"
+      },
+      "C523": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0805_2012Metric",
+        "identity": {
+          "LCSC Part": "C15850",
+          "MPN": "CL21A106KAYNNNE"
+        },
+        "value": "10uF"
+      },
+      "C524": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C525": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1548",
+          "MPN": "0402CG150J500NT"
+        },
+        "value": "15pF"
+      },
+      "C526": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C527": {
+        "description": null,
+        "dnp": true,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {},
+        "value": "DNP"
+      },
+      "C528": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C52923"
+        },
+        "value": "1uF"
+      },
+      "C529": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0805_2012Metric",
+        "identity": {
+          "LCSC Part": "C45783",
+          "MPN": "CL21A226MAQNNNE"
+        },
+        "value": "22uF"
+      },
+      "C530": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1523",
+          "MPN": "0402B102K500NT"
+        },
+        "value": "1nF"
+      },
+      "C534": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1523",
+          "MPN": "0402B102K500NT"
+        },
+        "value": "1nF"
+      },
+      "C539": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C540": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C541": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C2169817",
+          "MPN": "GJM1555C1H6R8WB01D"
+        },
+        "value": "6.8pF"
+      },
+      "C542": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C161305",
+          "MPN": "GJM1555C1H120GB01D"
+        },
+        "value": "12pF"
+      },
+      "C543": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C2169817",
+          "MPN": "GJM1555C1H6R8WB01D"
+        },
+        "value": "6.8pF"
+      },
+      "C544": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C547": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1546",
+          "MPN": "0402CG101J500NT"
+        },
+        "value": "100pF"
+      },
+      "C548": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1563",
+          "MPN": "0402CG390J500NT"
+        },
+        "value": "39pF"
+      },
+      "C549": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C161327",
+          "MPN": "GJM1555C1H4R7BB01D"
+        },
+        "value": "4.7pF"
+      },
+      "C551": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0805_2012Metric",
+        "identity": {
+          "LCSC Part": "C15850",
+          "MPN": "CL21A106KAYNNNE"
+        },
+        "value": "10uF"
+      },
+      "C6": {
+        "description": "100nF capacitor",
+        "dnp": false,
+        "footprint": "Capacitor_SMD:C_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C1525"
+        },
+        "value": "100nF"
+      },
+      "D501": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Diode_SMD:D_SOD-323",
+        "identity": {
+          "LCSC Part": "C2128",
+          "MPN": "1N4148WS"
+        },
+        "value": "1N4148WS"
+      },
+      "FL501": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Filter:Filter_SAW-6_3.8x3.8mm",
+        "identity": {
+          "MPN": "TA0692A"
+        },
+        "value": "TA0692A"
+      },
+      "FL502": {
+        "description": null,
+        "dnp": true,
+        "footprint": "Filter:Filter_SAW-6_3.8x3.8mm",
+        "identity": {},
+        "value": "DNP (spare SAW)"
+      },
+      "J2": {
+        "description": "coaxial connector (BNC, SMA, SMB, SMC, Cinch/RCA, LEMO, ...)",
+        "dnp": false,
+        "footprint": "Connector_Coaxial:SMA_Amphenol_132134_Vertical",
+        "identity": {
+          "LCSC Part": "C3174425"
+        },
+        "value": "Conn_Coaxial"
+      },
+      "L2": {
+        "description": "ESD shunt / DC return",
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C86138",
+          "MPN": "LQW18ANR12G00D"
+        },
+        "value": "120nH"
+      },
+      "L502": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C98057",
+          "MPN": "LQW15AN27NG00D"
+        },
+        "value": "27nH"
+      },
+      "L503": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C184029",
+          "MPN": "LQW15AN10NJ00D"
+        },
+        "value": "10nH"
+      },
+      "L504": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C98066",
+          "MPN": "LQW15AN8N2J00D"
+        },
+        "value": "8.2nH"
+      },
+      "L505": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C98064",
+          "MPN": "LQW15AN4N7B00D"
+        },
+        "value": "4.7nH"
+      },
+      "L506": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C21189",
+          "MPN": "0603WAF0000T5E"
+        },
+        "value": "0"
+      },
+      "L507": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_1008_2520Metric",
+        "identity": {
+          "MPN": "1008CS-470XJLC"
+        },
+        "value": "47nH"
+      },
+      "L508": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C84341",
+          "MPN": "LQW18AN22NG00D"
+        },
+        "value": "22nH"
+      },
+      "L509": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C84341",
+          "MPN": "LQW18AN22NG00D"
+        },
+        "value": "22nH"
+      },
+      "L510": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C86135",
+          "MPN": "LQW18AN68NG00D"
+        },
+        "value": "68nH"
+      },
+      "L511": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C192855",
+          "MPN": "LQW15AN47NJ00D"
+        },
+        "value": "47nH"
+      },
+      "L512": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Inductor_SMD:L_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C91622",
+          "MPN": "LQW15AN18NG00D"
+        },
+        "value": "18nH"
+      },
+      "Q501": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-23",
+        "identity": {
+          "LCSC Part": "C8545"
+        },
+        "value": "2N7002"
+      },
+      "R12": {
+        "description": "10k 0603",
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R510": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C852689",
+          "MPN": "RT0402BRD07294RL"
+        },
+        "value": "294"
+      },
+      "R511": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C482066",
+          "MPN": "CRCW040218R0FKED"
+        },
+        "value": "18"
+      },
+      "R512": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C852689",
+          "MPN": "RT0402BRD07294RL"
+        },
+        "value": "294"
+      },
+      "R514": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0603_1608Metric",
+        "identity": {
+          "LCSC Part": "C21189",
+          "MPN": "0603WAF0000T5E"
+        },
+        "value": "0"
+      },
+      "R516": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C274896",
+          "MPN": "RC0402FR-0762RL"
+        },
+        "value": "62"
+      },
+      "R517": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25096",
+          "MPN": "0402WGF2490TCE"
+        },
+        "value": "249"
+      },
+      "R518": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C274896",
+          "MPN": "RC0402FR-0762RL"
+        },
+        "value": "62"
+      },
+      "R519": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25120",
+          "MPN": "0402WGF499JTCE"
+        },
+        "value": "49.9"
+      },
+      "R521": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25076",
+          "MPN": "0402WGF1000TCE"
+        },
+        "value": "100"
+      },
+      "R522": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25133",
+          "MPN": "0402WGF750JTCE"
+        },
+        "value": "75"
+      },
+      "R523": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25076",
+          "MPN": "0402WGF1000TCE"
+        },
+        "value": "100"
+      },
+      "R524": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25120",
+          "MPN": "0402WGF499JTCE"
+        },
+        "value": "49.9"
+      },
+      "R526": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R527": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R528": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R529": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R531": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C11702"
+        },
+        "value": "1k"
+      },
+      "R532": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R533": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C17168",
+          "MPN": "0402WGF0000TCE"
+        },
+        "value": "0"
+      },
+      "R534": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25076",
+          "MPN": "0402WGF1000TCE"
+        },
+        "value": "100"
+      },
+      "R535": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25133",
+          "MPN": "0402WGF750JTCE"
+        },
+        "value": "75"
+      },
+      "R536": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25076",
+          "MPN": "0402WGF1000TCE"
+        },
+        "value": "100"
+      },
+      "R537": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25741"
+        },
+        "value": "100k"
+      },
+      "R538": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25741"
+        },
+        "value": "100k"
+      },
+      "R539": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C26083",
+          "MPN": "0402WGF1004TCE"
+        },
+        "value": "1M"
+      },
+      "R540": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R541": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25741"
+        },
+        "value": "100k"
+      },
+      "R542": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25760",
+          "MPN": "0402WGF1803TCE"
+        },
+        "value": "180k"
+      },
+      "R543": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "R544": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C26083",
+          "MPN": "0402WGF1004TCE"
+        },
+        "value": "1M"
+      },
+      "R546": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25741"
+        },
+        "value": "100k"
+      },
+      "R95": {
+        "description": "10k 0402, RF_PWR_EN pull-up (radio ON by default)",
+        "dnp": false,
+        "footprint": "Resistor_SMD:R_0402_1005Metric",
+        "identity": {
+          "LCSC Part": "C25744"
+        },
+        "value": "10k"
+      },
+      "TP501": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:TestPoint_RF_1.0x1.0mm_GND",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP502": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:TestPoint_RF_1.0x1.0mm_GND",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP503": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:TestPoint_RF_1.0x1.0mm_GND",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP504": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:TestPoint_RF_1.0x1.0mm_GND",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP505": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:TestPoint_RF_1.0x1.0mm_GND",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP506": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:TestPoint_RF_1.0x1.0mm_GND",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP507": {
+        "description": null,
+        "dnp": false,
+        "footprint": "TestPoint:TestPoint_Pad_1.0x1.0mm",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "TP508": {
+        "description": null,
+        "dnp": false,
+        "footprint": "TestPoint:TestPoint_Pad_1.0x1.0mm",
+        "identity": {},
+        "value": "RF probe"
+      },
+      "U1": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_QFP:LQFP-100_14x14mm_P0.5mm",
+        "identity": {
+          "LCSC Part": "C5270999"
+        },
+        "value": "STM32U575VIT6"
+      },
+      "U19": {
+        "description": "5.5V 2A 52mOhm load switch, adjustable rise time (CT), QOD, SOT23-6",
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-23-6",
+        "identity": {
+          "LCSC Part": "C131941"
+        },
+        "value": "TPS22918DBVR"
+      },
+      "U501": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:QFN-32-1EP_5x5mm_P0.5mm_EP3.7x3.7mm_Vias5x5_0.2",
+        "identity": {
+          "MPN": "LR2021IMLTRT"
+        },
+        "value": "LR2021IMLTRT"
+      },
+      "U502": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:QFN-24-1EP_4x4mm_P0.5mm_EP2.7x2.7mm_Vias3x3_0.3",
+        "identity": {
+          "MPN": "TQP7M9106"
+        },
+        "value": "TQP7M9106"
+      },
+      "U503": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-23-6",
+        "identity": {
+          "LCSC Part": "C131941"
+        },
+        "value": "TPS22918DBVR"
+      },
+      "U504": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Filter:Filter_Mini-Circuits_FV1206-1",
+        "identity": {
+          "LCSC Part": "C5362457",
+          "MPN": "BDCN-20-13+"
+        },
+        "value": "BDCN-20-13+"
+      },
+      "U505": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-363_SC-70-6",
+        "identity": {
+          "LCSC Part": "C459867",
+          "MPN": "LT5534ESC6#TRPBF"
+        },
+        "value": "LT5534ESC6"
+      },
+      "U506": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-363_SC-70-6",
+        "identity": {
+          "LCSC Part": "C459867",
+          "MPN": "LT5534ESC6#TRPBF"
+        },
+        "value": "LT5534ESC6"
+      },
+      "U507": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:Qorvo_QPC1022_LGA-9_1.1x1.5mm",
+        "identity": {
+          "LCSC Part": "C22405219",
+          "MPN": "QPC1022TR7"
+        },
+        "value": "QPC1022"
+      },
+      "U508": {
+        "description": null,
+        "dnp": false,
+        "footprint": "proves_rf:Qorvo_DFN-8-1EP_2x2mm_P0.5mm_Vias2_0.2",
+        "identity": {
+          "LCSC Part": "C920261",
+          "MPN": "TQP3M9036"
+        },
+        "value": "TQP3M9036"
+      },
+      "U509": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-363_SC-70-6",
+        "identity": {
+          "LCSC Part": "C529281",
+          "MPN": "SN74LVC1G11DCKR"
+        },
+        "value": "74LVC1G11"
+      },
+      "U510": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-353_SC-70-5",
+        "identity": {
+          "LCSC Part": "C7976",
+          "MPN": "LMV331IDCKR"
+        },
+        "value": "LMV331"
+      },
+      "U511": {
+        "description": null,
+        "dnp": false,
+        "footprint": "Package_TO_SOT_SMD:SOT-353_SC-70-5",
+        "identity": {
+          "LCSC Part": "C7832",
+          "MPN": "SN74LVC1G08DCKR"
+        },
+        "value": "74LVC1G08"
+      }
+    },
+    "pins": {
+      "C4.1": [
+        "",
+        "passive"
+      ],
+      "C5.1": [
+        "",
+        "passive"
+      ],
+      "C507.1": [
+        "",
+        "passive"
+      ],
+      "C508.1": [
+        "",
+        "passive"
+      ],
+      "C509.1": [
+        "",
+        "passive"
+      ],
+      "C512.1": [
+        "",
+        "passive"
+      ],
+      "C512.2": [
+        "",
+        "passive"
+      ],
+      "C513.1": [
+        "",
+        "passive"
+      ],
+      "C513.2": [
+        "",
+        "passive"
+      ],
+      "C514.1": [
+        "",
+        "passive"
+      ],
+      "C514.2": [
+        "",
+        "passive"
+      ],
+      "C515.1": [
+        "",
+        "passive"
+      ],
+      "C515.2": [
+        "",
+        "passive"
+      ],
+      "C516.1": [
+        "",
+        "passive"
+      ],
+      "C516.2": [
+        "",
+        "passive"
+      ],
+      "C517.1": [
+        "",
+        "passive"
+      ],
+      "C517.2": [
+        "",
+        "passive"
+      ],
+      "C518.1": [
+        "",
+        "passive"
+      ],
+      "C518.2": [
+        "",
+        "passive"
+      ],
+      "C519.1": [
+        "",
+        "passive"
+      ],
+      "C519.2": [
+        "",
+        "passive"
+      ],
+      "C520.1": [
+        "",
+        "passive"
+      ],
+      "C521.1": [
+        "",
+        "passive"
+      ],
+      "C522.1": [
+        "",
+        "passive"
+      ],
+      "C523.1": [
+        "",
+        "passive"
+      ],
+      "C524.1": [
+        "",
+        "passive"
+      ],
+      "C525.1": [
+        "",
+        "passive"
+      ],
+      "C525.2": [
+        "",
+        "passive"
+      ],
+      "C526.1": [
+        "",
+        "passive"
+      ],
+      "C526.2": [
+        "",
+        "passive"
+      ],
+      "C527.1": [
+        "",
+        "passive"
+      ],
+      "C527.2": [
+        "",
+        "passive"
+      ],
+      "C528.1": [
+        "",
+        "passive"
+      ],
+      "C529.1": [
+        "",
+        "passive"
+      ],
+      "C530.1": [
+        "",
+        "passive"
+      ],
+      "C530.2": [
+        "",
+        "passive"
+      ],
+      "C534.1": [
+        "",
+        "passive"
+      ],
+      "C534.2": [
+        "",
+        "passive"
+      ],
+      "C539.1": [
+        "",
+        "passive"
+      ],
+      "C539.2": [
+        "",
+        "passive"
+      ],
+      "C540.1": [
+        "",
+        "passive"
+      ],
+      "C540.2": [
+        "",
+        "passive"
+      ],
+      "C541.1": [
+        "",
+        "passive"
+      ],
+      "C541.2": [
+        "",
+        "passive"
+      ],
+      "C542.1": [
+        "",
+        "passive"
+      ],
+      "C542.2": [
+        "",
+        "passive"
+      ],
+      "C543.1": [
+        "",
+        "passive"
+      ],
+      "C543.2": [
+        "",
+        "passive"
+      ],
+      "C544.1": [
+        "",
+        "passive"
+      ],
+      "C544.2": [
+        "",
+        "passive"
+      ],
+      "C547.1": [
+        "",
+        "passive"
+      ],
+      "C547.2": [
+        "",
+        "passive"
+      ],
+      "C548.1": [
+        "",
+        "passive"
+      ],
+      "C548.2": [
+        "",
+        "passive"
+      ],
+      "C549.1": [
+        "",
+        "passive"
+      ],
+      "C549.2": [
+        "",
+        "passive"
+      ],
+      "C551.1": [
+        "",
+        "passive"
+      ],
+      "C551.2": [
+        "",
+        "passive"
+      ],
+      "C6.1": [
+        "",
+        "passive"
+      ],
+      "D501.1": [
+        "K_1",
+        "passive"
+      ],
+      "D501.2": [
+        "A_2",
+        "passive"
+      ],
+      "FL501.1": [
+        "GND_1",
+        "power_in"
+      ],
+      "FL501.2": [
+        "IN_2",
+        "passive"
+      ],
+      "FL501.3": [
+        "GND_3",
+        "passive"
+      ],
+      "FL501.4": [
+        "GND_4",
+        "passive"
+      ],
+      "FL501.5": [
+        "OUT_5",
+        "passive"
+      ],
+      "FL501.6": [
+        "GND_6",
+        "passive"
+      ],
+      "FL502.1": [
+        "GND_1",
+        "power_in"
+      ],
+      "FL502.2": [
+        "IN_2",
+        "passive"
+      ],
+      "FL502.3": [
+        "GND_3",
+        "passive"
+      ],
+      "FL502.4": [
+        "GND_4",
+        "passive"
+      ],
+      "FL502.5": [
+        "OUT_5",
+        "passive"
+      ],
+      "FL502.6": [
+        "GND_6",
+        "passive"
+      ],
+      "J2.1": [
+        "In_1",
+        "passive"
+      ],
+      "J2.2": [
+        "Ext_2",
+        "passive"
+      ],
+      "L2.1": [
+        "1_1",
+        "passive"
+      ],
+      "L2.2": [
+        "2_2",
+        "passive"
+      ],
+      "L502.1": [
+        "1_1",
+        "passive"
+      ],
+      "L502.2": [
+        "2_2",
+        "passive"
+      ],
+      "L503.1": [
+        "1_1",
+        "passive"
+      ],
+      "L503.2": [
+        "2_2",
+        "passive"
+      ],
+      "L504.1": [
+        "1_1",
+        "passive"
+      ],
+      "L504.2": [
+        "2_2",
+        "passive"
+      ],
+      "L505.1": [
+        "1_1",
+        "passive"
+      ],
+      "L505.2": [
+        "2_2",
+        "passive"
+      ],
+      "L506.1": [
+        "1_1",
+        "passive"
+      ],
+      "L506.2": [
+        "2_2",
+        "passive"
+      ],
+      "L507.1": [
+        "1_1",
+        "passive"
+      ],
+      "L507.2": [
+        "2_2",
+        "passive"
+      ],
+      "L508.1": [
+        "1_1",
+        "passive"
+      ],
+      "L508.2": [
+        "2_2",
+        "passive"
+      ],
+      "L509.1": [
+        "1_1",
+        "passive"
+      ],
+      "L509.2": [
+        "2_2",
+        "passive"
+      ],
+      "L510.2": [
+        "2_2",
+        "passive"
+      ],
+      "L511.1": [
+        "1_1",
+        "passive"
+      ],
+      "L511.2": [
+        "2_2",
+        "passive"
+      ],
+      "L512.1": [
+        "1_1",
+        "passive"
+      ],
+      "Q501.1": [
+        "G_1",
+        "input"
+      ],
+      "Q501.2": [
+        "S_2",
+        "passive"
+      ],
+      "Q501.3": [
+        "D_3",
+        "passive"
+      ],
+      "R12.1": [
+        "1_1",
+        "passive"
+      ],
+      "R12.2": [
+        "2_2",
+        "passive"
+      ],
+      "R510.1": [
+        "",
+        "passive"
+      ],
+      "R510.2": [
+        "",
+        "passive"
+      ],
+      "R511.1": [
+        "",
+        "passive"
+      ],
+      "R511.2": [
+        "",
+        "passive"
+      ],
+      "R512.1": [
+        "",
+        "passive"
+      ],
+      "R512.2": [
+        "",
+        "passive"
+      ],
+      "R514.1": [
+        "",
+        "passive"
+      ],
+      "R516.1": [
+        "",
+        "passive"
+      ],
+      "R516.2": [
+        "",
+        "passive"
+      ],
+      "R517.1": [
+        "",
+        "passive"
+      ],
+      "R517.2": [
+        "",
+        "passive"
+      ],
+      "R518.1": [
+        "",
+        "passive"
+      ],
+      "R518.2": [
+        "",
+        "passive"
+      ],
+      "R519.1": [
+        "",
+        "passive"
+      ],
+      "R519.2": [
+        "",
+        "passive"
+      ],
+      "R521.1": [
+        "",
+        "passive"
+      ],
+      "R521.2": [
+        "",
+        "passive"
+      ],
+      "R522.1": [
+        "",
+        "passive"
+      ],
+      "R522.2": [
+        "",
+        "passive"
+      ],
+      "R523.1": [
+        "",
+        "passive"
+      ],
+      "R523.2": [
+        "",
+        "passive"
+      ],
+      "R524.1": [
+        "",
+        "passive"
+      ],
+      "R524.2": [
+        "",
+        "passive"
+      ],
+      "R526.2": [
+        "",
+        "passive"
+      ],
+      "R527.1": [
+        "",
+        "passive"
+      ],
+      "R527.2": [
+        "",
+        "passive"
+      ],
+      "R528.2": [
+        "",
+        "passive"
+      ],
+      "R529.1": [
+        "",
+        "passive"
+      ],
+      "R529.2": [
+        "",
+        "passive"
+      ],
+      "R531.1": [
+        "",
+        "passive"
+      ],
+      "R531.2": [
+        "",
+        "passive"
+      ],
+      "R532.2": [
+        "",
+        "passive"
+      ],
+      "R533.1": [
+        "",
+        "passive"
+      ],
+      "R533.2": [
+        "",
+        "passive"
+      ],
+      "R534.1": [
+        "",
+        "passive"
+      ],
+      "R534.2": [
+        "",
+        "passive"
+      ],
+      "R535.1": [
+        "",
+        "passive"
+      ],
+      "R535.2": [
+        "",
+        "passive"
+      ],
+      "R536.1": [
+        "",
+        "passive"
+      ],
+      "R536.2": [
+        "",
+        "passive"
+      ],
+      "R537.1": [
+        "",
+        "passive"
+      ],
+      "R537.2": [
+        "",
+        "passive"
+      ],
+      "R538.1": [
+        "",
+        "passive"
+      ],
+      "R538.2": [
+        "",
+        "passive"
+      ],
+      "R539.1": [
+        "",
+        "passive"
+      ],
+      "R539.2": [
+        "",
+        "passive"
+      ],
+      "R540.1": [
+        "",
+        "passive"
+      ],
+      "R540.2": [
+        "",
+        "passive"
+      ],
+      "R541.2": [
+        "",
+        "passive"
+      ],
+      "R542.1": [
+        "",
+        "passive"
+      ],
+      "R542.2": [
+        "",
+        "passive"
+      ],
+      "R543.2": [
+        "",
+        "passive"
+      ],
+      "R544.1": [
+        "",
+        "passive"
+      ],
+      "R544.2": [
+        "",
+        "passive"
+      ],
+      "R546.1": [
+        "",
+        "passive"
+      ],
+      "R546.2": [
+        "",
+        "passive"
+      ],
+      "R95.1": [
+        "",
+        "passive"
+      ],
+      "TP501.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP502.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP503.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP504.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP505.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP506.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP507.1": [
+        "1_1",
+        "passive"
+      ],
+      "TP508.1": [
+        "1_1",
+        "passive"
+      ],
+      "U1.1": [
+        "PE2_1",
+        "bidirectional"
+      ],
+      "U1.25": [
+        "PA2_25",
+        "bidirectional"
+      ],
+      "U1.60": [
+        "PD13_60",
+        "bidirectional"
+      ],
+      "U19.3": [
+        "ON_3",
+        "input"
+      ],
+      "U19.5": [
+        "QOD_5",
+        "passive"
+      ],
+      "U19.6": [
+        "VOUT_6",
+        "power_out"
+      ],
+      "U501.1": [
+        "VR_PA_1",
+        "power_out"
+      ],
+      "U501.10": [
+        "DIO8_10",
+        "bidirectional"
+      ],
+      "U501.11": [
+        "DIO7_11",
+        "bidirectional"
+      ],
+      "U501.27": [
+        "RFO_LF2_27",
+        "passive"
+      ],
+      "U501.28": [
+        "RFO_LF1_28",
+        "output"
+      ],
+      "U501.29": [
+        "RFI_LF_29",
+        "input"
+      ],
+      "U502.1": [
+        "VBIAS_1",
+        "power_in"
+      ],
+      "U502.14": [
+        "RFOUT/VCC_14",
+        "output"
+      ],
+      "U502.15": [
+        "RFOUT/VCC_15",
+        "passive"
+      ],
+      "U502.16": [
+        "RFOUT/VCC_16",
+        "passive"
+      ],
+      "U502.4": [
+        "RFIN_4",
+        "input"
+      ],
+      "U502.5": [
+        "RFIN_5",
+        "passive"
+      ],
+      "U503.1": [
+        "VIN_1",
+        "power_in"
+      ],
+      "U503.3": [
+        "ON_3",
+        "input"
+      ],
+      "U503.5": [
+        "QOD_5",
+        "passive"
+      ],
+      "U503.6": [
+        "VOUT_6",
+        "power_out"
+      ],
+      "U504.1": [
+        "IN_1",
+        "passive"
+      ],
+      "U504.2": [
+        "GND_2",
+        "power_in"
+      ],
+      "U504.3": [
+        "REV_3",
+        "passive"
+      ],
+      "U504.4": [
+        "OUT_4",
+        "passive"
+      ],
+      "U504.5": [
+        "GND_5",
+        "passive"
+      ],
+      "U504.6": [
+        "FWD_6",
+        "passive"
+      ],
+      "U505.1": [
+        "EN_1",
+        "input"
+      ],
+      "U505.6": [
+        "RF_6",
+        "input"
+      ],
+      "U506.1": [
+        "EN_1",
+        "input"
+      ],
+      "U506.6": [
+        "RF_6",
+        "input"
+      ],
+      "U507.1": [
+        "GND_1",
+        "power_in"
+      ],
+      "U507.2": [
+        "ANT_2",
+        "passive"
+      ],
+      "U507.3": [
+        "GND_3",
+        "passive"
+      ],
+      "U507.4": [
+        "RF1_4",
+        "passive"
+      ],
+      "U507.5": [
+        "CTRL_5",
+        "input"
+      ],
+      "U507.6": [
+        "EN_6",
+        "input"
+      ],
+      "U507.8": [
+        "RF2_8",
+        "passive"
+      ],
+      "U507.9": [
+        "GND_9",
+        "passive"
+      ],
+      "U508.2": [
+        "RFIN_2",
+        "input"
+      ],
+      "U508.6": [
+        "SD_6",
+        "input"
+      ],
+      "U508.7": [
+        "RFOUT/VDD_7",
+        "output"
+      ],
+      "U508.9": [
+        "EP_9",
+        "power_in"
+      ],
+      "U509.1": [
+        "",
+        "input"
+      ],
+      "U509.2": [
+        "GND_2",
+        "power_in"
+      ],
+      "U509.3": [
+        "",
+        "input"
+      ],
+      "U509.4": [
+        "",
+        "output"
+      ],
+      "U509.6": [
+        "",
+        "input"
+      ],
+      "U510.1": [
+        "+_1",
+        "input"
+      ],
+      "U510.2": [
+        "V-_2",
+        "power_in"
+      ],
+      "U510.3": [
+        "-_3",
+        "input"
+      ],
+      "U510.4": [
+        "",
+        "open_collector"
+      ],
+      "U511.1": [
+        "",
+        "input"
+      ],
+      "U511.2": [
+        "",
+        "input"
+      ],
+      "U511.3": [
+        "GND_3",
+        "power_in"
+      ],
+      "U511.4": [
+        "",
+        "output"
+      ]
+    },
+    "supply_subset": [
+      "L510.1",
+      "R526.1",
+      "R528.1",
+      "R532.1",
+      "R541.1",
+      "R543.1",
+      "U507.7",
+      "U509.5",
+      "U510.5",
+      "U511.5"
+    ]
+  }
+}
