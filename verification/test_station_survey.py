@@ -58,8 +58,8 @@ class StationSurveyTest(unittest.TestCase):
             with path.open("w", newline="") as f:
                 w = csv.writer(f)
                 w.writerow(["station_key", "field", "value", "source", "observed", "dated"])
-                w.writerow(["1:a", "antenna_family", "dipole", "s1", "2026-10-07", "reception"])
-                w.writerow(["1:a", "antenna_family", "yagi", "s2", "2026-12-20", "profile"])
+                w.writerow(["a@1", "antenna_family", "dipole", "s1", "2026-10-07", "reception"])
+                w.writerow(["a@1", "antenna_family", "yagi", "s2", "2026-12-20", "profile"])
             classes = survey.load_classes(path)
         rows = [row(1, "a", 0), row(2, "b", 0)]
         result, *_ = survey.summarize(rows, classes)
@@ -69,10 +69,19 @@ class StationSurveyTest(unittest.TestCase):
         self.assertEqual(family["changed"], 1)
         self.assertEqual(result["combinations"]["radio+antenna_family"]["SX1278 + dipole"]["n"], 1)
 
+    def test_classes_for_unsampled_stations_are_refused(self):
+        classes = {("zz@9", "lna"): [{"value": "yes", "dated": "profile", "observed": "2026-12-20"}]}
+        with self.assertRaises(ValueError):
+            survey.summarize([row(1, "a", 0)], classes)
+
+    def test_user_id_types_do_not_split_an_account(self):
+        result, *_ = survey.summarize([row(1, "a", 0), row("1", "b", 0, frame="f2")], {})
+        self.assertEqual(result["accounts"], 1)
+
     def test_classes_reject_missing_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "classes.csv"
-            path.write_text("station_key,field,value,source,observed,dated\n1:a,lna,none,,2026-12-20,profile\n")
+            path.write_text("station_key,field,value,source,observed,dated\na@1,lna,none,,2026-12-20,profile\n")
             with self.assertRaises(ValueError):
                 survey.load_classes(path)
 

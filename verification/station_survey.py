@@ -38,15 +38,20 @@ def km(a, b):
     return 2 * 6371 * math.asin(math.sqrt(h))
 
 
+def station_key(r):
+    """TinyGS's own station handle, NAME@USERID; user IDs arrive as int or str."""
+    return f"{r['site'][0]}@{r['user']}"
+
+
 def stations(rows):
     """One record per TinyGS station identity (user ID and station name)."""
     out = {}
     for r in sorted(rows, key=lambda x: x["t"]):
         name, lat, lon = r["site"]
-        key = f"{r['user']}:{name}"
+        key = station_key(r)
         s = out.setdefault(
             key,
-            {"key": key, "user": r["user"], "name": name, "sites": set(), "frames": set(), "t": []},
+            {"key": key, "user": str(r["user"]), "name": name, "sites": set(), "frames": set(), "t": []},
         )
         s["sites"].add((lat, lon))
         s["frames"].add(r["frame"])
@@ -93,7 +98,7 @@ def merged_away(pairs):
 
 
 def load_classes(path):
-    """Private CSV: station_key, field, value, source, observed (YYYY-MM-DD), dated."""
+    """Private CSV: station_key (NAME@USERID), field, value, source, observed (YYYY-MM-DD), dated."""
     found = defaultdict(list)
     if path is None:
         return found
@@ -148,11 +153,14 @@ def distribution(values, total):
 def summarize(rows, classes):
     by_key = stations(rows)
     moves, renames, siblings = crosswalk(by_key)
+    stray = {key for key, _ in classes} - by_key.keys()
+    if stray:
+        raise ValueError(f"{len(stray)} classified station keys are not in the sample")
     table = setups(by_key, classes)
     total = len(by_key)
     detections = Counter()
     for r in rows:
-        detections[f"{r['user']}:{r['site'][0]}"] += 1
+        detections[station_key(r)] += 1
     result = {
         "window": [
             datetime.fromtimestamp(min(r["t"] for r in rows), UTC).strftime("%Y-%m-%d"),
@@ -183,7 +191,11 @@ def summarize(rows, classes):
             "dated": dict(Counter(v["dated"] for v in got.values())),
             "stations": distribution([v["value"] for v in got.values()], total),
         }
-        weighted = [got[k]["value"] for k, n in detections.items() if k in got for _ in range(n)]
+        if field == "radio":
+            # Each detection carries its own chip, so weight by that, not the station's latest.
+            weighted = [CHIPS.get(r["chip"], f"code {r['chip']}") for r in rows if r["chip"] is not None]
+        else:
+            weighted = [got[k]["value"] for k, n in detections.items() if k in got for _ in range(n)]
         result["reception_weighted"][field] = distribution(weighted, len(rows))
     pair = [
         f"{v.get('radio', {}).get('value', UNKNOWN)} + {v.get('antenna_family', {}).get('value', UNKNOWN)}"
@@ -235,8 +247,8 @@ if __name__ == "__main__":
     try:
         rows, counts = sample(args.details, cal.load_tles(args.tles), args.until_ms)
         result, by_key, moves, renames = summarize(rows, load_classes(args.classes))
-    except (ValueError, TypeError, OSError, KeyError, IndexError, AttributeError):
-        parser.error("check packet details, elements, classifications and coverage")
+    except (ValueError, OSError) as e:
+        parser.error(f"check packet details, elements, classifications and coverage: {e}")
     result["filters"] = counts
     if args.crosswalk:
         write_crosswalk(args.crosswalk, by_key, moves, renames)

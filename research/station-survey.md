@@ -6,11 +6,11 @@
 
 | Receiver radio | Stations | Share of stations | Detections | Share of detections |
 | --- | ---: | ---: | ---: | ---: |
-| SX1278 | 587 | 73.6% | 4,217 | 81.2% |
-| SX1262 | 192 | 24.1% | 899 | 17.3% |
-| SX1268 | 3 | 0.4% | 9 | 0.2% |
+| SX1278 | 587 | 73.6% | 4,201 | 80.9% |
+| SX1262 | 192 | 24.1% | 897 | 17.3% |
+| SX1268 | 3 | 0.4% | 11 | 0.2% |
 | SX1276 | 2 | 0.3% | 5 | 0.1% |
-| Unknown | 14 | 1.8% | 65 | 1.3% |
+| Unknown | 14 | 1.8% | 81 | 1.6% |
 | **Total** | **798** | 100% | **5,195** | 100% |
 
 Antenna family, polarization, mount, board, feedline, LNA and filter: **0 of 798 classified**, so 100% unknown.
@@ -25,7 +25,7 @@ Antenna family, polarization, mount, board, feedline, LNA and filter: **0 of 798
 | Station name and location pairs | 800 |
 | Distinct station names | 798 |
 | **Eligible stations** (TinyGS user ID and station name) | **798** |
-| Matched to one identity | 798 |
+| Matched to a station profile | 0 (collection not started) |
 | Moved more than 1 km during the sample | 1 |
 | Accounts | 751 |
 | Accounts that run more than one station | 38 (85 stations) |
@@ -35,13 +35,13 @@ Antenna family, polarization, mount, board, feedline, LNA and filter: **0 of 798
 
 The archive held one more detail file than the [calibration sample][calibration] (1,370 against 1,369 files, 5,195 against 5,194 detections). The pair and name counts match the calibration report. 689 stations first appear in October and 109 in December.
 
-**Station identity.** A station is a TinyGS user ID and station name. The user ID is stable across renames and moves. The name is unique within an account. The calibration report's 800 pairs collapse to 798 identities. One identity has two locations 0.1 km apart. The other moved 144 km. Two different accounts never used the same name.
+**Station identity.** A station is a TinyGS user ID and station name, written `NAME@USERID` as TinyGS does. The user ID is stable across renames and moves. The name is unique within an account. The calibration report's 800 pairs collapse to 798 identities. One identity has two locations 0.1 km apart. The other moved 144 km. Two different accounts never used the same name.
 
 **Ambiguous matches.** Four pairs share an account, lie within 2 km and never decoded at the same time. Each pair may be one installation that was renamed, or two stations that ran at different times. The primary count keeps them separate. Merging all four would remove 4 of 798 stations (0.5%). Accounts with several co-located stations that decoded the same frames count as separate stations. They may still share an antenna or a mast.
 
-**Multiple setups.** A station counts once, under the radio of its most recent detection. One station changed radio during the sample. Classifications from profiles follow the same rule. A record documented at reception time outranks a current profile, which outranks an undated description.
+**Multiple setups.** In the station columns a station counts once, under the radio of its most recent detection that reported one. One station changed radio during the sample. Classifications from profiles follow the same rule. A record documented at reception time outranks a current profile, which outranks an undated description.
 
-**Reception weighting.** The detection columns weight each station by its decodes. The median station has 3 detections and the 90th percentile has 16, with a maximum of 77. SX1278 stations decode more often per station, so the detection share overstates them. Use the station distribution for representative cases.
+**Reception weighting.** The detection columns count each detection under the radio it reported, so a station that changed radio or sometimes omitted the field is split across rows. The median station has 3 detections and the 90th percentile has 16, with a maximum of 77. SX1278 stations decode more often per station, so the detection share overstates them. Use the station distribution for representative cases.
 
 ## What the radio field does and does not show
 
@@ -90,7 +90,7 @@ python verification/render_survey.py "$work/survey.json" research/station-survey
 python -m unittest discover -s verification -p 'test_station_survey.py'
 ```
 
-`DETAILS` is the authorized detail archive, which here is the `electra/details` directory of the private archive branch as of 2026-12-19. `--until-ms` limits the sample to packets at or before a TinyGS server time. The classification file is a CSV with the columns `station_key, field, value, source, observed, dated`. `field` is one of `radio, board, antenna_family, polarization, mount, feedline, lna, filter`, and `dated` is one of `reception, profile, undated`. Every row needs a source and a date. Only the aggregate JSON and the chart are published. The crosswalk, the classifications and raw profiles hold names, account IDs and coordinates, so they stay private.
+`DETAILS` is the authorized detail archive, which here is the `electra/details` directory of the private archive branch as of 2026-12-19. `--until-ms` limits the sample to packets at or before a TinyGS server time. The classification file is a CSV with the columns `station_key, field, value, source, observed, dated`. `field` is one of `radio, board, antenna_family, polarization, mount, feedline, lna, filter`, and `station_key` is `NAME@USERID`, and a key outside the sample is refused. `dated` is one of `reception, profile, undated`. Every row needs a source and a date. Only the aggregate JSON and the chart are published. The crosswalk, the classifications and raw profiles hold names, account IDs and coordinates, so they stay private.
 
 [ticket]: https://github.com/Open-Source-Space-Foundation/proves-omni-radio-stick/issues/24
 [calibration]: electra-calibration.md
