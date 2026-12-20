@@ -1,6 +1,6 @@
 # Receiver setups at TinyGS stations that decoded Electra
 
-**Cached records answer the receiver radio question only. About three in four stations ran an SX1278 and one in four an SX1262. Antenna family is unknown for every station.** Each reception record carries the radio chip that the station's firmware had configured at that moment. No cached record names an antenna, polarization, mount, feedline, LNA or filter. Those fields can only come from station profiles, and collecting them is the next step. [Survey question][ticket] · [Calibration sample][calibration]
+**Cached records answer the receiver radio question only. About three in four stations ran an SX1278 and one in four an SX1262. Antenna family is unknown for every station.** Each reception record carries the radio chip that the station's firmware had configured at that moment. No cached record names an antenna, polarization, mount, feedline, LNA or filter. Those fields can only come from station profiles. A 5-profile pilot found free-text antenna notes on 3 of 5, and collection stopped there. [Survey question][ticket] · [Calibration sample][calibration]
 
 ![Receiver radio per station and per detection, and antenna family per station](station-survey.svg)
 
@@ -25,7 +25,7 @@ Antenna family, polarization, mount, board, feedline, LNA and filter: **0 of 798
 | Station name and location pairs | 800 |
 | Distinct station names | 798 |
 | **Eligible stations** (TinyGS user ID and station name) | **798** |
-| Matched to a station profile | 0 (collection not started) |
+| Matched to a station profile | 0 (5-profile pilot only; collection stopped) |
 | Moved more than 1 km during the sample | 1 |
 | Accounts | 751 |
 | Accounts that run more than one station | 38 (85 stations) |
@@ -65,19 +65,11 @@ This survey cannot establish packet success rates. That needs transmission and l
 
 ## Collecting the profile fields
 
-Station profiles are the only remaining source for the antenna fields. Their content is unknown until a pilot loads a few. The collector runs on the Borrego scraper runner because the cloud cannot reach TinyGS:
+Station profiles are the only remaining source for the antenna fields. The collector runs on the Borrego scraper runner because the cloud cannot reach TinyGS. [tinygs-tle-creator #4][collector-pr], #6 and #7 add the collector. [proves-electra-ops #394][dispatch-pr] adds a `stations` dispatch input that respects the pass guard and the shared back-off. The collector runs one worker, loads at most one page a minute and 25 a day, and stores only the station's setup fields. It drops location, IP address and Wi-Fi signal.
 
-- [tinygs-tle-creator #4][collector-pr] adds a profile collector. It builds the queue from the archived detail files in a varied order by radio and longitude. It runs one worker with at least 60 s between page loads and at most 25 loads per batch. It caches every page, checkpoints its progress and resumes across days. It stops on the first error or access challenge and honors Retry-After.
-- [proves-electra-ops #394][dispatch-pr] adds a `stations` dispatch input to the scraper workflow. The input respects the pass guard and the shared back-off.
+**Pilot, 2026-12-20.** Five profiles loaded anonymously with no access challenge. The station endpoint has a free-text `antenna` field and a free-text `description`, each filled on 3 of 5 stations, and photos on 2 of 5. It has no structured field for board, polarization, mount, feedline, LNA or filter, and nothing dates the equipment. Any classification would therefore come from owner text, dated `profile`.
 
-After review, the plan is:
-
-1. Run a pilot of 5 profiles and record which fields exist and whether any are dated.
-2. Collect at most one batch a day.
-3. Classify each field with its source, observation date and dating class (reception, profile or undated) into the private classification file.
-4. Rerun the script below.
-
-Profiles show a station's current setup. Unless a profile dates its equipment, classify it as `profile`, not `reception`.
+**Decision.** Michael chose to stop after the pilot. No batches run, so every antenna field stays unknown in this report. To resume, dispatch `inputs[stations]` (at most 25 a day), classify the `antenna` and `description` text into the private classification file, and rerun the script below.
 
 ## Reproduce
 
