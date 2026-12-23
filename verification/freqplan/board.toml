@@ -183,7 +183,7 @@ note = "Mixes: on-die clock. Enabled because the pico-sdk runs clk_usb by defaul
 [[aggressor]]
 name = "spi_sx"
 kind = "line"
-part = "RP2354A SPI0 SCK to both SX1268"
+part = "RP2354A SPI0 SCK to the SX1268"
 enabled = true
 dies = ["rp2354a", "sx1268"]
 mix = true
