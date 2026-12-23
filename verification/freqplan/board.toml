@@ -1,0 +1,391 @@
+# Declared inputs for the frequency plan check (ticket #16). freqplan.py reads every number from here.
+#
+# An interval is an inline table: { iv = [lo, typ, hi], src = "...", measure = "..." }.
+# A clock frequency may instead be { nominal = Hz, ppm = tolerance, src = "..." }; the tolerance is folded into the interval.
+# src starts with DS: (datasheet), EST: (estimate), MEAS: (measured) or SPEC: (standard).
+# Every EST names the measurement that replaces it, in its own `measure` or in its aggressor's `measure`.
+# A table is { points = [[x, lo, typ, hi], ...], src = "...", measure = "..." }, piecewise linear, flat beyond its ends.
+
+[analysis]
+span_hz = [380e6, 500e6]
+inband_hz = [430e6, 440e6]
+assumptions = [
+  "Spurs are injected at the LNA input. The SAW after the LNA rejects them; the preselector ahead of the LNA does not.",
+  "A CW spur inside the LoRa channel acts as in-band noise after dechirping, so it must sit protection_db below the noise floor.",
+  "Harmonic levels follow the trapezoid envelope (Paul, Introduction to EMC): c_n = 2 A d min(1, 1/(pi n d)) min(1, 1/(pi f tr)), into 50 ohm.",
+  "Broadband line codes use the PSD envelope S(f) = (A^2 T / 50) min(1, 1/(pi f T))^2 min(1, 1/(pi f tr))^2 times the channel bandwidth.",
+  "Clock tolerances are independent intervals, also for clocks locked to the same crystal. This widens mixing intervals slightly.",
+  "A mixing product takes the weaker of its two input harmonics minus the conversion loss, and the lower of the two isolation budgets.",
+  "Harmonic frequency intervals are clipped to the analysis span. A level corner uses the lowest in-span frequency, which overstates it by at most 20 log10(437/380) = 1.2 dB.",
+  "The receiver LO follows Doppler (GRC tunes for it) and carries the TCXO error, so the channel centre is an interval.",
+  "Selectivity is keyed by the offset from the tuned channel centre and is 0 dB inside BW/2. The image path is checked on both sides of the channel.",
+  "Rejection lower corners are the minimum of each term over the product's frequency interval, taken separately. This is conservative.",
+  "SPI clocks are treated as continuous, although real transfers are bursts.",
+]
+
+[receiver]
+nf_db = { iv = [0.38, 1.91, 4.07], src = "DS: TQP3M9036 NF 0.38 dB typ as the lowest plausible floor (antenna temperature ignored); 1.91 typ / 4.07 worst from V0 R-RX-1", measure = "Y-factor noise figure of the assembled receive chain" }
+protection_db = { iv = [6, 6, 6], src = "EST: proposed spur-to-noise protection ratio, a spur 6 dB below the floor costs <= 1 dB desense", measure = "Desense sweep: inject a CW tone at the LNA input and log packet error rate versus tone level" }
+doppler_hz = { iv = [10.2e3, 10.2e3, 10.2e3], src = "EST: Electra maximum Doppler at 437.4 MHz from a 7.0 km/s range rate", measure = "Doppler log from GRC over a high pass" }
+tcxo_ppm = { iv = [0.5, 0.5, 2.0], src = "DS: 0.5 ppm TCXO; aging and temperature to 2 ppm EST (V0 tcxo_ppm)", measure = "Frequency counter on the TCXO over the box temperature range" }
+
+[[channel]]
+id = "437.400"
+freq_hz = 437.400e6
+open = false
+note = "Nominal PROVES downlink."
+
+[[channel]]
+id = "437.485"
+freq_hz = 437.485e6
+open = true
+note = "Open question: second downlink channel from the PRD. Kept in the plan until it is decided."
+
+[[mode]]
+id = "SF8-BW125"
+bw_hz = 125e3
+note = "Nominal Electra profile."
+if_hz = { iv = [250e3, 250e3, 250e3], src = "DS: SX1268 DS Rev 1.2 Table 4-3 p.26, LoRa BW125 IF 250 kHz (low IF)" }
+selectivity = { points = [
+  [0, 0, 0, 0],
+  [62.5e3, 0, 0, 0],
+  [187.5e3, 49, 55, 55.5],
+  [1e6, 65, 71, 71],
+  [2e6, 67, 73, 73],
+  [10e6, 76, 82, 82],
+], src = "DS: SX1268 DS Rev 1.2 Table 3-8 p.19 (https://www.semtech.com/products/wireless-rf/lora-connect/sx1268), rejection relative to the noise floor = spec + SNR_req + 3 dB: ACR 60 dB SF7 (SNR -7.5) and 72 dB SF12 (SNR -20) at 1.5xBW give 55.5 and 55; blocking 88/90/99 dB SF12 at 1/2/10 MHz give 71/73/82; co-channel 5 dB SF7 gives 0.5 so 0 inside BW/2; lo = typ - 6 dB EST", measure = "Bench blocking sweep: CW tone into the SX1268 at offsets 0.1 to 10 MHz, SF8/BW125, wanted at sensitivity + 3 dB" }
+
+[[mode]]
+id = "SF7-BW500"
+bw_hz = 500e3
+note = "Fast profile."
+if_hz = { iv = [0, 0, 0], src = "DS: SX1268 DS Rev 1.2 Table 4-3 p.26, LoRa BW500 IF 0 (zero IF)" }
+selectivity = { points = [
+  [0, 0, 0, 0],
+  [250e3, 0, 0, 0],
+  [750e3, 43, 49, 49.5],
+  [2e6, 59, 65, 65],
+  [10e6, 70, 76, 76],
+], src = "EST: SX1268 publishes no BW500 selectivity; BW125 table minus 6 dB (noise floor 6 dB higher in 4x BW), adjacent-channel point moved to 1.5xBW = 750 kHz", measure = "Bench blocking sweep at SF7/BW500, offsets 0.3 to 10 MHz" }
+
+[rejection]
+image_rejection_db = { iv = [35, 54, 54], src = "DS: SX1268 DS Rev 1.2 Table 3-8 p.19, image attenuation 35 dB without IQ calibration (lo), 54 dB with (typ)" }
+saw = { points = [
+  [0.3e6, 45, 54, 54],
+  [386.6e6, 45, 52, 54],
+  [396.6e6, 46, 52, 52],
+  [400e6, 47, 57, 60],
+  [417e6, 17, 27, 30],
+  [419.5e6, 10, 20, 23],
+  [430e6, 0, 0, 0],
+  [440e6, 0, 0, 0],
+  [450e6, 17, 27, 30],
+  [470e6, 35, 45, 48],
+  [474.8e6, 45, 54, 54],
+  [480.8e6, 45, 50, 54],
+  [680e6, 35, 46, 50],
+  [1000e6, 35, 46, 46],
+], src = "DS: SF2446E p.1 (https://www.rfmi.co/pdf/Datasheet/sf2446e.pdf) stopband min/typ 0.3-386.6 MHz 45/54, 386.6-396.6 46/52, 474.8-480.8 45/54, 480.8-680 45/50, 680-1000 35/46 dB relative to passband IL; 396.6-474.8 MHz is unspecified: EST read from the p.2 plot (400 MHz 57, 417 MHz 27, 419.5 MHz 20, 450 MHz 27, 470 MHz 45 dB) with lo = plot - 10 dB, hi = plot + 3 dB", measure = "VNA S21 of the fitted SAW on the board, 380 to 500 MHz" }
+
+[mixing]
+max_order = 4
+conversion_loss_db = { iv = [20, 30, 40], src = "EST: mixing in unintended nonlinearities (I/O cells, ESD diodes, LNA) for orders 2 to 4", measure = "Spectrum analyzer at the LNA input with the clocks running, read the mixing products against their parent harmonics" }
+
+# Aggressors. kind = "line": periodic trapezoid (f0_hz, amplitude_v peak-to-peak swing, duty, rise_s, max_harmonic).
+# kind = "broadband": random-data line code (symbol_s, amplitude_v peak, rise_s).
+# isolation_db is the layout coupling budget from the source to the LNA input.
+
+[[aggressor]]
+name = "xtal_mcu"
+kind = "line"
+part = "ABM8-272-T3 on RP2354A XOSC"
+enabled = true
+mix = true
+f0_hz = { nominal = 12e6, ppm = 30, src = "DS: RP2350 hardware design guide section 4 p.13 (https://datasheets.raspberrypi.com/rp2350/hardware-design-with-rp2350.pdf), ABM8-272-T3 12 MHz +-30 ppm" }
+amplitude_v = { iv = [0.5, 1.0, 3.3], src = "EST: XOUT swing, sine-like at the crystal, square inside the XOSC" }
+duty = 0.5
+rise_s = { iv = [1e-9, 3e-9, 10e-9], src = "EST: XOSC inverter edge" }
+max_harmonic = 50
+isolation_db = { iv = [60, 70, 85], src = "EST: on-board coupling budget, crystal on the far side of the MCU from the RF section, LNA under a shield can" }
+measure = "Near-field probe over the crystal and spectrum analyzer at the LNA input (terminated antenna port), read the 36th and 37th harmonics"
+
+[[aggressor]]
+name = "sysclk"
+kind = "line"
+part = "RP2354A clk_sys"
+enabled = true
+mix = true
+f0_hz = { nominal = 150e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4 (https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf), SDK default SYS PLL 12 MHz x 125 = 1500 MHz /5/2 = 150 MHz, locked to xtal_mcu" }
+amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die clock tree at DVDD 1.1 V" }
+duty = 0.5
+rise_s = { iv = [0.1e-9, 0.3e-9, 1e-9], src = "EST: on-die clock edge" }
+max_harmonic = 10
+isolation_db = { iv = [70, 80, 95], src = "EST: on-die source, couples through supply and ground pins and package" }
+measure = "Spectrum analyzer at the LNA input with the MCU running and idle, read 450 MHz and the mixing products near 438 MHz"
+
+[[aggressor]]
+name = "vco_sys"
+kind = "line"
+part = "RP2354A PLL_SYS VCO"
+enabled = true
+mix = false
+f0_hz = { nominal = 1500e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4, SDK default PLL_SYS VCO 1500 MHz" }
+amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die VCO swing" }
+duty = 0.5
+rise_s = { iv = [0.05e-9, 0.1e-9, 0.3e-9], src = "EST: on-die VCO edge" }
+max_harmonic = 3
+isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
+measure = "Spectrum analyzer at the LNA input near 1500 MHz with the MCU running"
+
+[[aggressor]]
+name = "vco_usb"
+kind = "line"
+part = "RP2354A PLL_USB VCO"
+enabled = true
+mix = false
+f0_hz = { nominal = 1200e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4, SDK default PLL_USB 12 MHz x 100 = 1200 MHz VCO" }
+amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die VCO swing" }
+duty = 0.5
+rise_s = { iv = [0.05e-9, 0.1e-9, 0.3e-9], src = "EST: on-die VCO edge" }
+max_harmonic = 3
+isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
+measure = "Spectrum analyzer at the LNA input near 1200 MHz with the MCU running"
+note = "The pico-sdk starts PLL_USB by default. Disable it in firmware if USB is unused."
+
+[[aggressor]]
+name = "clk_usb"
+kind = "line"
+part = "RP2354A clk_usb"
+enabled = true
+mix = false
+f0_hz = { nominal = 48e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4, SDK default USB PLL 1200 MHz /5/5 = 48 MHz, locked to xtal_mcu" }
+amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die clock at DVDD 1.1 V" }
+duty = 0.5
+rise_s = { iv = [0.1e-9, 0.3e-9, 1e-9], src = "EST: on-die clock edge" }
+max_harmonic = 12
+isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
+measure = "Spectrum analyzer at the LNA input at 432 MHz with USB enabled and disabled"
+note = "Enabled because the pico-sdk runs clk_usb by default."
+
+[[aggressor]]
+name = "spi_sx"
+kind = "line"
+part = "RP2354A SPI0 SCK to both SX1268"
+enabled = true
+mix = false
+f0_hz = { nominal = 9.375e6, ppm = 30, src = "EST: firmware choice 150 MHz / 16, locked to xtal_mcu" }
+amplitude_v = { iv = [3.0, 3.3, 3.6], src = "DS: 3.3 V IOVDD +-10 %" }
+duty = 0.5
+rise_s = { iv = [1e-9, 2e-9, 4e-9], src = "EST: RP2354A GPIO, default drive and slew" }
+max_harmonic = 60
+isolation_db = { iv = [60, 70, 85], src = "EST: SPI traces run to the SX1268 next to the RF section; series resistor at the MCU, inner-layer routing" }
+measure = "Read the SPI divider from firmware, scope SCK, near-field probe along the SPI route"
+
+[[aggressor]]
+name = "spi_w5500"
+kind = "line"
+part = "RP2354A SPI1 SCK to W5500"
+enabled = true
+mix = false
+f0_hz = { nominal = 25e6, ppm = 30, src = "EST: firmware choice 150 MHz / 6, under the W5500 33.3 MHz guaranteed SPI clock (W5500 DS v1.0.2 pp.62-63, https://cdn.sparkfun.com/datasheets/Dev/Arduino/Shields/W5500_datasheet_v1.0.2_1.pdf)" }
+amplitude_v = { iv = [3.0, 3.3, 3.6], src = "DS: 3.3 V IOVDD +-10 %" }
+duty = 0.5
+rise_s = { iv = [1e-9, 2e-9, 4e-9], src = "EST: RP2354A GPIO, default drive and slew" }
+max_harmonic = 25
+isolation_db = { iv = [60, 70, 85], src = "EST: digital-side route, away from the RF section" }
+measure = "Read the SPI divider from firmware, scope SCK, near-field probe along the SPI route"
+
+[[aggressor]]
+name = "xtal_eth"
+kind = "line"
+part = "25 MHz crystal on W5500"
+enabled = true
+mix = true
+f0_hz = { nominal = 25e6, ppm = 30, src = "DS: W5500 DS v1.0.2 section 5.5.3 p.61, crystal 25 MHz +-30 ppm" }
+amplitude_v = { iv = [0.5, 1.2, 3.3], src = "EST: XO swing" }
+duty = 0.5
+rise_s = { iv = [1e-9, 3e-9, 10e-9], src = "EST: XO edge" }
+max_harmonic = 25
+isolation_db = { iv = [60, 70, 85], src = "EST: on-board coupling budget, Ethernet corner of the board" }
+measure = "Near-field probe over the W5500 crystal, spectrum analyzer at the LNA input at 425 and 450 MHz"
+
+[[aggressor]]
+name = "w5500_pll"
+kind = "line"
+part = "W5500 internal PLL clock"
+enabled = true
+mix = true
+f0_hz = { nominal = 150e6, ppm = 30, src = "EST: W5500 internal PLL_CLK frequency is not published; 150 MHz is the commonly reported value, locked to xtal_eth" }
+amplitude_v = { iv = [0.5, 1.2, 1.2], src = "EST: on-die clock at 1.2 V core" }
+duty = 0.5
+rise_s = { iv = [0.1e-9, 0.3e-9, 1e-9], src = "EST: on-die clock edge" }
+max_harmonic = 10
+isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
+measure = "Near-field probe on the W5500 package, find the PLL line and its harmonics"
+
+[[aggressor]]
+name = "eth_100"
+kind = "broadband"
+part = "W5500 100BASE-TX line"
+enabled = true
+symbol_s = 8e-9
+amplitude_v = { iv = [0.95, 1.0, 1.05], src = "SPEC: ANSI X3.263 TP-PMD (100BASE-TX), differential output 950 to 1050 mV peak, MLT-3 at 125 MBd" }
+rise_s = { iv = [3e-9, 4e-9, 5e-9], src = "SPEC: ANSI X3.263 TP-PMD rise and fall time 3 to 5 ns" }
+isolation_db = { iv = [60, 75, 90], src = "EST: magnetics, common-mode choke, cable shield bond at the gland, Ethernet corner of the board" }
+measure = "Spectrum analyzer at the LNA input with Ethernet at full load and idle (link down), noise floor difference in 125 kHz"
+
+[[aggressor]]
+name = "eth_10"
+kind = "line"
+part = "W5500 10BASE-T line"
+enabled = true
+mix = false
+f0_hz = { nominal = 10e6, ppm = 100, src = "SPEC: IEEE 802.3 clause 14, Manchester 10 Mb/s, all-ones pattern fundamental 10 MHz, +-0.01 %" }
+amplitude_v = { iv = [4.4, 5.0, 5.6], src = "SPEC: IEEE 802.3 clause 14.3.1.2.1, 2.2 to 2.8 V peak differential" }
+duty = 0.5
+rise_s = { iv = [10e-9, 20e-9, 30e-9], src = "EST: 10BASE-T transmit filter, harmonics above 30 MHz at least 27 dB down (802.3 14.3.1.2.2)" }
+max_harmonic = 60
+isolation_db = { iv = [60, 75, 90], src = "EST: same path as eth_100" }
+measure = "Force 10BASE-T, spectrum analyzer at the LNA input at 430 and 440 MHz"
+note = "Runs only when the link falls back to 10 Mb/s. Evaluated so the fallback is covered."
+
+[[aggressor]]
+name = "tcxo"
+kind = "line"
+part = "SX1268 32 MHz TCXO"
+enabled = true
+mix = true
+f0_hz = { nominal = 32e6, ppm = 2, src = "DS: 0.5 ppm TCXO, 2 ppm with aging and temperature (V0 tcxo_ppm)" }
+amplitude_v = { iv = [0.6, 0.8, 1.2], src = "EST: clipped-sine TCXO output, 0.8 Vpp typical" }
+duty = 0.5
+rise_s = { iv = [3e-9, 5e-9, 8e-9], src = "EST: clipped sine, slow edges" }
+max_harmonic = 20
+isolation_db = { iv = [60, 70, 85], src = "EST: TCXO sits next to the SX1268, inside the RF section" }
+measure = "Near-field probe on the TCXO output, spectrum analyzer at the LNA input at 416 and 448 MHz"
+
+[[aggressor]]
+name = "poe_pd"
+kind = "line"
+part = "Ag9905M PoE PD module"
+enabled = true
+mix = false
+f0_hz = { iv = [100e3, 250e3, 500e3], src = "EST: Ag9900 series DS V2.4 (https://cdn.sparkfun.com/assets/6/9/b/9/7/Ag9900M-datasheet-ultra-miniature-isolated-Power-over-Ethernet-POE-module.pdf) does not publish the switching frequency; discontinuous below 200 mA (p.6, p.19)" }
+amplitude_v = { iv = [5, 10, 20], src = "EST: secondary switch node swing inside the module" }
+duty = 0.4
+rise_s = { iv = [10e-9, 20e-9, 50e-9], src = "EST: flyback secondary edge" }
+max_harmonic = 10000
+isolation_db = { iv = [70, 80, 95], src = "EST: module body plus output LC filter, module at the far end of the board from the LNA" }
+measure = "Scope on the module output and near-field probe over the module to find f_sw; spectrum analyzer at the LNA input"
+
+[[aggressor]]
+name = "buck_3v3"
+kind = "line"
+part = "TBD"
+enabled = true
+mix = false
+f0_hz = { iv = [0.5e6, 1.2e6, 2.2e6], src = "EST: 3.3 V buck not chosen yet, typical switching frequencies" }
+amplitude_v = { iv = [4.5, 5.0, 5.5], src = "EST: switch node swings the 5 V input" }
+duty = 0.66
+rise_s = { iv = [1e-9, 3e-9, 10e-9], src = "EST: modern integrated buck switch-node edge" }
+max_harmonic = 5000
+isolation_db = { iv = [70, 80, 95], src = "EST: buck on the far side of the board, small switch-node copper, input and output caps tight, LNA under a shield can" }
+measure = "Pick the part, then scope the switch node (edge and ringing) and near-field probe; spectrum analyzer at the LNA input"
+
+[tx]
+power_dbm = { iv = [20.5, 22.0, 22.0], src = "DS: SX1268 +22 dBm max at the chip (V0 sx_ptx_dbm)" }
+max_harmonic = 10
+limit_dbc = { iv = [-43, -43, -43], src = "EST: proposed project limit; 47 CFR 97.307 (eCFR, checked 2026-12-22) sets -43 dB below 30 MHz (d) and -60 dB for 30-225 MHz (e) and no number above 225 MHz, only (c) reduce to the greatest extent practicable; ITU RR Appendix 3 gives 43 + 10 log10(P/W) = 35 dBc at 0.16 W, so -43 dBc is stricter", measure = "Decide the limit with the licensed operator; spectrum analyzer on the TX port to verify" }
+raw_harmonic_dbc = { points = [
+  [2, -30, -20, -12],
+  [3, -25, -15, -8],
+  [4, -35, -28, -20],
+  [5, -35, -25, -18],
+  [6, -45, -35, -25],
+  [10, -45, -35, -25],
+], src = "EST: Semtech publishes no harmonic levels at the SX1268 PA output; switching CMOS PA levels before the harmonic filter", measure = "Spectrum analyzer on the TX port with the LPF bypassed, harmonics 2 to 10" }
+lpf_rejection_db = { points = [
+  [437.4e6, 0, 0, 0],
+  [600e6, 5, 10, 15],
+  [874.8e6, 30, 40, 45],
+  [1312e6, 45, 55, 60],
+  [1750e6, 45, 60, 65],
+  [4500e6, 40, 55, 60],
+], src = "EST: TX match plus 7th-order LC low-pass, cutoff near 500 MHz, not yet designed; parasitic resonances limit the far stopband", measure = "VNA S21 of the TX match and LPF, 0.4 to 4.5 GHz" }
+
+[[tx.channel]]
+id = "437.400"
+freq_hz = 437.400e6
+
+# US allocations at the TX harmonics, transcribed for this check. Confirm each against the FCC Online Table of
+# Frequency Allocations (https://www.ecfr.gov/current/title-47/section-2.106) before relying on it.
+[[band]]
+lo_hz = 869e6
+hi_hz = 894e6
+name = "Cellular downlink (FIXED, LAND MOBILE)"
+safety = false
+src = "EST: transcribed from 47 CFR 2.106 869-894 MHz; Part 22 cellular base transmit; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 1300e6
+hi_hz = 1350e6
+name = "AERONAUTICAL RADIONAVIGATION, RADIOLOCATION (air route surveillance radar)"
+safety = true
+src = "EST: transcribed from 47 CFR 2.106 1300-1350 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 1710e6
+hi_hz = 1780e6
+name = "AWS uplink (FIXED, MOBILE)"
+safety = false
+src = "EST: transcribed from 47 CFR 2.106 1710-1780 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 2180e6
+hi_hz = 2200e6
+name = "MOBILE, MOBILE-SATELLITE space-to-Earth (AWS-4)"
+safety = false
+src = "EST: transcribed from 47 CFR 2.106 2180-2200 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 2500e6
+hi_hz = 2690e6
+name = "FIXED, MOBILE except aeronautical (BRS/EBS)"
+safety = false
+src = "EST: transcribed from 47 CFR 2.106 2500-2690 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 2900e6
+hi_hz = 3100e6
+name = "MARITIME RADIONAVIGATION, RADIOLOCATION"
+safety = true
+src = "EST: transcribed from 47 CFR 2.106 2900-3100 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 3450e6
+hi_hz = 3550e6
+name = "FIXED, MOBILE (3.45 GHz Service), federal RADIOLOCATION"
+safety = false
+src = "EST: transcribed from 47 CFR 2.106 3450-3550 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 3700e6
+hi_hz = 3980e6
+name = "FIXED-SATELLITE space-to-Earth, MOBILE (C-band)"
+safety = false
+src = "EST: transcribed from 47 CFR 2.106 3700-3980 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
+
+[[band]]
+lo_hz = 4200e6
+hi_hz = 4400e6
+name = "AERONAUTICAL RADIONAVIGATION (radio altimeters)"
+safety = true
+src = "EST: transcribed from 47 CFR 2.106 4200-4400 MHz; the eCFR table is published as images and was not machine-checked"
+measure = "Check the band against the FCC Online Table of Frequency Allocations"
