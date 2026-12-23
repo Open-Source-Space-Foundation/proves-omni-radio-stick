@@ -51,7 +51,7 @@ class CrossedDipole:
 class Variant:
     name: str
     tier: str                  # "mono" or "cp"
-    model: Monopole | CrossedDipole
+    model: Monopole | CrossedDipole | Lindenblad | Qfh | KitVertical
     note: str
     tags: tuple[str, ...] = field(default_factory=tuple)
 
@@ -105,11 +105,102 @@ def _crossed_dipole(d: CrossedDipole):
     return cards, [(feeds[0], 1, complex(1, 0)), (feeds[1], 1, vb)]
 
 
+@dataclass(frozen=True)
+class Lindenblad:
+    dipole_m: float = 0.31     # each of four dipoles, tip to tip
+    radius_m: float = 0.10     # dipole centres on this circle
+    tilt_deg: float = 30.0     # tilt out of the horizontal, about the radial axis
+    rod_r_m: float = 0.003
+    seg: int = 21
+    height_m: float = 0.0
+
+
+@dataclass(frozen=True)
+class Qfh:
+    """Half-turn quadrifilar helix, both bifilar loops fed by ideal quadrature sources."""
+
+    diameter_m: float = 0.0925  # loop length ~1 lambda with height/diameter 2.2
+    helix_h_m: float = 0.2035
+    twist: int = 1              # +1 or -1: helix hand
+    phase_deg: float = -90.0    # loop B drive phase relative to loop A
+    wire_r_m: float = 0.002
+    n_helix: int = 16           # straight pieces per half turn
+    loop_gap_m: float = 0.005   # loop B radials sit this far above loop A's
+    height_m: float = 0.0
+
+
+@dataclass(frozen=True)
+class KitVertical:
+    """The crossed-dipole kit plus a quarter-wave vertical on the reflector, under the hub."""
+
+    kit: CrossedDipole = field(default_factory=CrossedDipole)
+    vert_m: float = 0.155
+    vert_amp: float = 1.0
+    vert_phase_deg: float = 0.0
+
+
+def _lindenblad(d: Lindenblad):
+    cards, feeds = [], []
+    c, s = math.cos(math.radians(d.tilt_deg)), math.sin(math.radians(d.tilt_deg))
+    for k in range(4):
+        p = k * math.pi / 2
+        cx, cy, cz = d.radius_m * math.cos(p), d.radius_m * math.sin(p), d.height_m
+        ux, uy, uz = -math.sin(p) * c, math.cos(p) * c, s
+        h = d.dipole_m / 2
+        a = (cx - h * ux, cy - h * uy, cz - h * uz)
+        b = (cx + h * ux, cy + h * uy, cz + h * uz)
+        cards.append(_gw(k + 1, d.seg, a, b, d.rod_r_m))
+        feeds.append((k + 1, d.seg // 2 + 1, complex(1, 0)))
+    return cards, feeds
+
+
+def _qfh(q: Qfh):
+    cards, feeds, tag = [], [], 1
+    r = q.diameter_m / 2
+    for loop, phi0 in enumerate((0.0, math.pi / 2)):
+        z0 = q.height_m + loop * q.loop_gap_m
+        tops = []
+        for start in (phi0, phi0 + math.pi):
+            pts = [
+                (r * math.cos(start + q.twist * math.pi * i / q.n_helix),
+                 r * math.sin(start + q.twist * math.pi * i / q.n_helix),
+                 z0 + q.helix_h_m * i / q.n_helix)
+                for i in range(q.n_helix + 1)
+            ]
+            for a, b in zip(pts, pts[1:], strict=False):
+                cards.append(_gw(tag, 1, a, b, q.wire_r_m))
+                tag += 1
+            tops.append(pts[-1])
+        bottom_a = (r * math.cos(phi0), r * math.sin(phi0), z0)
+        bottom_b = (-bottom_a[0], -bottom_a[1], z0)
+        cards.append(_gw(tag, 5, tops[0], tops[1], q.wire_r_m))
+        cards.append(_gw(tag + 1, 5, bottom_a, bottom_b, q.wire_r_m))
+        ph = math.radians(q.phase_deg * loop)
+        feeds.append((tag + 1, 3, complex(math.cos(ph), math.sin(ph))))
+        tag += 2
+    return cards, feeds
+
+
+def _kit_vertical(kv: KitVertical):
+    cards, feeds = _crossed_dipole(kv.kit)
+    z = kv.kit.height_m
+    cards.append(_gw(900, 9, (0, 0, z), (0, 0, z + kv.vert_m), 0.002))
+    ph = math.radians(kv.vert_phase_deg)
+    return cards, [*feeds, (900, 1, kv.vert_amp * complex(math.cos(ph), math.sin(ph)))]
+
+
+BUILDERS = {Monopole: _monopole, CrossedDipole: _crossed_dipole, Lindenblad: _lindenblad, Qfh: _qfh, KitVertical: _kit_vertical}
+
+
+def _height(m) -> float:
+    return m.kit.height_m if isinstance(m, KitVertical) else m.height_m
+
+
 def deck(v: Variant, f_mhz: float = F_MHZ, el_step: float = 1.0, az_step: float = 5.0) -> str:
     """Full NEC2 input deck for nec2c."""
     m = v.model
-    cards, feeds = _monopole(m) if isinstance(m, Monopole) else _crossed_dipole(m)
-    over_ground = m.height_m > 0
+    cards, feeds = BUILDERS[type(m)](m)
+    over_ground = _height(m) > 0
     lines = [f"CM {v.name}: {v.note}", "CE", *cards, f"GE {1 if over_ground else 0}"]
     if over_ground:
         lines.append(f"GN 2 0 0 0 {GROUND_AVG[0]} {GROUND_AVG[1]}")
@@ -126,6 +217,9 @@ def deck(v: Variant, f_mhz: float = F_MHZ, el_step: float = 1.0, az_step: float 
 MONO = Monopole()
 CP = CrossedDipole()
 MAST_H = 3.0
+# Half-turn QFH, height/diameter 2.2, loop ~1.05 lambda (near resonance with ideal feeds).
+# twist -1 with -90 deg puts the main lobe up; the mirrored pair gives the same link.
+QFH = Qfh(diameter_m=0.097, helix_h_m=0.2134, twist=-1, phase_deg=-90.0)
 
 # The variant set. "typ" is the installation the link check uses; the rest bound it.
 VARIANTS: list[Variant] = [
@@ -139,5 +233,9 @@ VARIANTS: list[Variant] = [
     Variant("cp_droop45", "cp", replace(CP, droop_deg=45.0), "kit with 45 deg droop, free space", ("design",)),
     Variant("cp_big_reflector", "cp", replace(CP, reflector_m=1.05), "kit with 1.05 m reflector, free space", ("design",)),
     Variant("cp_feed_err", "cp", replace(CP, phase_deg=-80.0, amp_ratio=10 ** (-1 / 20)), "kit, hub error 10 deg / 1 dB, free space", ("feed",)),
+    Variant("alt_qfh", "cp", QFH, "half-turn QFH, ideal quadrature feed, free space", ("alt",)),
+    Variant("alt_qfh_mast3m", "cp", replace(QFH, height_m=MAST_H), "QFH 3 m over average ground", ("alt",)),
+    Variant("alt_lindenblad", "cp", Lindenblad(), "Lindenblad, four 30 deg tilted dipoles, free space", ("alt",)),
+    Variant("alt_kit_vertical", "cp", KitVertical(vert_amp=0.5, vert_phase_deg=90.0), "kit + quarter-wave vertical at half drive, free space", ("alt",)),
     Variant("cp_lhcp", "cp", replace(CP, phase_deg=90.0), "kit with quadrature reversed (LHCP), convention check", ("check",)),
 ]
