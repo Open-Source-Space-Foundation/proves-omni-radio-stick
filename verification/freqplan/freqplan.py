@@ -718,8 +718,11 @@ def inband_table(board: Board, findings: list[Finding]) -> list[str]:
 def blocking_section(problems: list[str]) -> list[str]:
     if not problems:
         return []
-    return ["### Blocking findings", "", f"`freqplan.py --check` blocks on these {len(problems)} findings.", "",
-            *[f"- {p}" for p in problems], ""]
+    shown = 12
+    more = len(problems) - shown
+    tail = [f"- ... and {more} more. Run `freqplan.py --check` for the full list with fingerprints."] if more > 0 else []
+    return ["### Blocking findings", "", f"`freqplan.py --check` blocks on {len(problems)} findings.", "",
+            *[f"- {p}" for p in problems[:shown]], *tail, ""]
 
 
 def window_table(board: Board) -> list[str]:
