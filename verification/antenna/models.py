@@ -51,7 +51,7 @@ class CrossedDipole:
 class Variant:
     name: str
     tier: str                  # "mono" or "cp"
-    model: Monopole | CrossedDipole | Lindenblad | Qfh | KitVertical
+    model: Monopole | CrossedDipole | Lindenblad | Qfh | SelfPhasedQfh | KitVertical
     note: str
     tags: tuple[str, ...] = field(default_factory=tuple)
 
@@ -130,6 +130,24 @@ class Qfh:
 
 
 @dataclass(frozen=True)
+class SelfPhasedQfh:
+    """Half-turn QFH, one coax feed at the top: a big and a small bifilar loop in parallel.
+
+    The big loop runs inductive and the small one capacitive, which gives the
+    90 deg split without a hybrid. Tops are level at the feed; bottoms are shorted.
+    """
+
+    diameter_m: float = 0.097   # mean of the two loops
+    helix_h_m: float = 0.2134
+    split: float = 0.03         # big loop = (1 + split) x, small = (1 - split) x, on D and H
+    twist: int = -1             # helix hand; with the small loop at 0 deg this beams up
+    wire_r_m: float = 0.001     # 2 mm wire, or a ~4 mm flex trace (r = w / 4)
+    n_helix: int = 16
+    feed_len_m: float = 0.01
+    height_m: float = 0.0
+
+
+@dataclass(frozen=True)
 class KitVertical:
     """The crossed-dipole kit plus a quarter-wave vertical on the reflector, under the hub."""
 
@@ -181,6 +199,32 @@ def _qfh(q: Qfh):
     return cards, feeds
 
 
+def _qfh_self_phased(q: SelfPhasedQfh):
+    cards, tag = [], 1
+    ztop = q.height_m + q.helix_h_m * (1 + q.split) + 0.02
+    terminals = ((0, 0, ztop), (0, 0, ztop - q.feed_len_m))
+    for phi0, scale in ((0.0, 1 - q.split), (math.pi / 2, 1 + q.split)):
+        r, h = q.diameter_m * scale / 2, q.helix_h_m * scale
+        z0 = ztop - q.feed_len_m / 2 - h
+        for start, terminal in zip((phi0, phi0 + math.pi), terminals, strict=True):
+            pts = [
+                (r * math.cos(start + q.twist * math.pi * i / q.n_helix),
+                 r * math.sin(start + q.twist * math.pi * i / q.n_helix),
+                 z0 + h * i / q.n_helix)
+                for i in range(q.n_helix + 1)
+            ]
+            for a, b in zip(pts, pts[1:], strict=False):
+                cards.append(_gw(tag, 1, a, b, q.wire_r_m))
+                tag += 1
+            cards.append(_gw(tag, 5, pts[-1], terminal, q.wire_r_m))
+            tag += 1
+        bottom = (r * math.cos(phi0), r * math.sin(phi0), z0)
+        cards.append(_gw(tag, 7, bottom, (-bottom[0], -bottom[1], z0), q.wire_r_m))
+        tag += 1
+    cards.append(_gw(tag, 1, *terminals, q.wire_r_m))
+    return cards, [(tag, 1, 1 + 0j)]
+
+
 def _kit_vertical(kv: KitVertical):
     cards, feeds = _crossed_dipole(kv.kit)
     z = kv.kit.height_m
@@ -189,7 +233,7 @@ def _kit_vertical(kv: KitVertical):
     return cards, [*feeds, (900, 1, kv.vert_amp * complex(math.cos(ph), math.sin(ph)))]
 
 
-BUILDERS = {Monopole: _monopole, CrossedDipole: _crossed_dipole, Lindenblad: _lindenblad, Qfh: _qfh, KitVertical: _kit_vertical}
+BUILDERS = {Monopole: _monopole, CrossedDipole: _crossed_dipole, Lindenblad: _lindenblad, Qfh: _qfh, SelfPhasedQfh: _qfh_self_phased, KitVertical: _kit_vertical}
 
 
 def _height(m) -> float:
@@ -220,6 +264,9 @@ MAST_H = 3.0
 # Half-turn QFH, height/diameter 2.2, loop ~1.05 lambda (near resonance with ideal feeds).
 # twist -1 with -90 deg puts the main lobe up; the mirrored pair gives the same link.
 QFH = Qfh(diameter_m=0.097, helix_h_m=0.2134, twist=-1, phase_deg=-90.0)
+# Tier 2 antenna. Height/diameter 2.2 so the helix artwork (305 x 220 mm) fits one JLC flex panel
+# (234 x 490 mm max); split 0.03 puts the feed at ~45 ohm with the loops in quadrature.
+QFH_SP = SelfPhasedQfh()
 
 # The variant set. "typ" is the installation the link check uses; the rest bound it.
 VARIANTS: list[Variant] = [
@@ -228,11 +275,15 @@ VARIANTS: list[Variant] = [
     Variant("mono_mast3m_metal", "mono", replace(MONO, height_m=MAST_H, mast="metal"), "GP 3 m over average ground, bonded metal mast", ("install",)),
     Variant("mono_mast6m_pvc", "mono", replace(MONO, height_m=6.0), "GP 6 m over average ground, PVC mast", ("install",)),
     Variant("cp_free", "cp", CP, "crossed-dipole kit, free space", ("free",)),
-    Variant("cp_mast3m", "cp", replace(CP, height_m=MAST_H), "kit 3 m over average ground", ("typ",)),
+    Variant("cp_mast3m", "cp", replace(CP, height_m=MAST_H), "kit 3 m over average ground", ("kit",)),
     Variant("cp_flat", "cp", replace(CP, droop_deg=0.0), "kit with flat (undrooped) dipoles, free space", ("design",)),
     Variant("cp_droop45", "cp", replace(CP, droop_deg=45.0), "kit with 45 deg droop, free space", ("design",)),
     Variant("cp_big_reflector", "cp", replace(CP, reflector_m=1.05), "kit with 1.05 m reflector, free space", ("design",)),
     Variant("cp_feed_err", "cp", replace(CP, phase_deg=-80.0, amp_ratio=10 ** (-1 / 20)), "kit, hub error 10 deg / 1 dB, free space", ("feed",)),
+    Variant("qfh_free", "cp", QFH_SP, "self-phased QFH, one coax feed, free space", ("free",)),
+    Variant("qfh_mast3m", "cp", replace(QFH_SP, height_m=MAST_H), "self-phased QFH 3 m over average ground", ("typ",)),
+    Variant("qfh_short2pct", "cp", replace(QFH_SP, diameter_m=0.097 * 0.98, helix_h_m=0.2134 * 0.98, height_m=MAST_H),
+            "self-phased QFH built 2% small (or used 9 MHz low), on the mast", ("build",)),
     Variant("alt_qfh", "cp", QFH, "half-turn QFH, ideal quadrature feed, free space", ("alt",)),
     Variant("alt_qfh_mast3m", "cp", replace(QFH, height_m=MAST_H), "QFH 3 m over average ground", ("alt",)),
     Variant("alt_lindenblad", "cp", Lindenblad(), "Lindenblad, four 30 deg tilted dipoles, free space", ("alt",)),

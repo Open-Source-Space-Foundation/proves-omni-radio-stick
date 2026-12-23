@@ -165,6 +165,11 @@ def pooled_quantile(dirs, tables, q):
     return hi
 
 
+def mismatch_db(z: complex, z0: float = 50.0) -> float:
+    g = abs((z - z0) / (z + z0))
+    return 10 * math.log10(1 - g * g)
+
+
 def reduce_variant(v, z, rows, tables):
     by_el: dict[float, list] = {}
     for el, az, total, et, ep in rows:
@@ -183,9 +188,13 @@ def reduce_variant(v, z, rows, tables):
         summ["rhcp_mean_dbic"].append(round(dbl(sum(lin(c[0]) for c in circ) / len(circ)), 1))
         summ["ar_worst_db"].append(round(ars[-1], 1))
         dirs_by_el[el] = [(lin(t), ellipticity_deg(et, ep)) for _, t, et, ep in pts]
+    # One feed: the radio sees the antenna's own impedance, so take realised gain into 50 ohm.
+    # Several feeds: a matched hybrid/hub drives them (its error is a variant of its own).
+    mm = mismatch_db(z[0]) if len(z) == 1 else 0.0
     for key, q in QUANTILES.items():
         summ[f"link_{key}_db"] = [round(dbl(pooled_quantile(
-            [d for e in els if abs(e - el) <= WINDOW_DEG for d in dirs_by_el[e]], tables, q)), 1) for el in els]
+            [d for e in els if abs(e - el) <= WINDOW_DEG for d in dirs_by_el[e]], tables, q)) + mm, 1) for el in els]
+    summ["mismatch_db"] = round(mm, 2)
     summ["z_ohm"] = [[round(c.real, 1), round(c.imag, 1)] for c in z]
     return summ
 

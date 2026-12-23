@@ -19,8 +19,8 @@ This script is the V0 baseline. The executable system model will replace it.
     python3 verification/antenna/link_sensitivity.py    # R-DL-1 / R-DL-2 for every antenna variant, and the V0 estimates
     python3 -m unittest verification/antenna/test_antenna.py
 
-- `models.py`: geometry and NEC decks. Tier 1 is a quarter-wave ground plane with four drooping radials. Tier 2 is two drooped half-wave dipoles in quadrature over a square wire-mesh reflector.
-- `patterns.py`: runs nec2c and reduces each far field to elevation tables. The link tables fold in polarisation: Electra is modelled as a half-wave dipole with a random orientation per packet, so no separate fade term is applied.
+- `models.py`: geometry and NEC decks. Tier 1 is a quarter-wave ground plane with four drooping radials. Tier 2 is a self-phased half-turn quadrifilar helix (QFH) on one coax feed, sized so its helix artwork fits one JLC flex panel. The crossed-dipole kit, a hybrid-fed QFH, a Lindenblad and the kit plus a vertical stay as comparison variants.
+- `patterns.py`: runs nec2c and reduces each far field to elevation tables. The link tables fold in polarisation: Electra is modelled as a half-wave dipole with a random orientation per packet, so no separate fade term is applied. Single-feed variants count their mismatch loss into 50 ohm.
 - `out/*.nec`: the input decks. The full far-field CSVs are rebuilt locally and not committed.
 
 The simulated patterns are estimates until a calibrated pattern measurement of each antenna on its mast replaces them (R-ANT-1). `ant_model_db` in the verifier carries the model error until then.
