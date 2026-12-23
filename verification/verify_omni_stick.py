@@ -19,6 +19,7 @@ import json
 import math
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 
@@ -38,8 +39,7 @@ PARAMS: dict[str, P] = {
     "sat_ptx_dbm": P(27.5, 28.5, 29.5, "dBm", "MEAS: Electra RFM98PW on bench power meter 0.7 W, +/-1 dB meter (EST)"),
     "sat_loss_db": P(0.5, 0.5, 0.5, "dB", "EST: satellite feed loss"),
     "sat_nf_db": P(6.0, 7.0, 8.0, "dB", "MEAS-ish: Electra team says RX NF ~7 dB"),
-    "fade_q90_db": P(-8.1, -8.1, -8.1, "dB", "EST: Monte Carlo, tumbling dipole vs CP ground antenna, 90% of packets"),
-    "fade_lin_q50_db": P(-3.9, -3.9, -3.9, "dB", "EST: Monte Carlo, tumbling dipole vs linear ground antenna, 50% of packets"),
+    "ant_model_db": P(-1.0, 0.0, 0.5, "dB", "EST: NEC wire model vs installed antenna (segmentation 0.4 dB, mesh 0.4 dB, feed error 0.2 dB); replaced by calibrated pattern on the mast (R-ANT-1)"),
     "t_sky_k": P(250, 350, 450, "K", "EST: suburban rooftop, ITU-R P.372 man-made noise"),
     "lora_snr_sf8_db": P(-10, -10, -10, "dB", "DS: Semtech SF8 demod SNR"),
     "lora_bw_hz": P(125e3, 125e3, 125e3, "Hz", "SPEC: Electra downlink, PCR LoRaCfg"),
@@ -123,11 +123,18 @@ MCU_GPIO = 30
 
 # ---------------------------------------------------------------- physics helpers
 R_E, F_HZ, K_DBW = 6371.0, 437.4e6, -228.6
-G_CP = [(0, -6), (10, -3), (30, 0), (60, 2), (90, 3)]  # EST crossed dipole / eggbeater over reflector, dBic
-G_MONO = [(0, 0), (10, 0), (20, -0.5), (30, -1.2), (45, -3), (60, -6), (75, -11), (90, -25)]  # EST 1/4-wave ground plane, dBi
 
-# Antenna tiers: (pattern, fade parameter). Tier 1 = monopole, half the packets; tier 2 = crossed-dipole kit, 9 in 10.
-ANT = {"cp": (G_CP, "fade_q90_db"), "mono": (G_MONO, "fade_lin_q50_db")}
+# Antenna tiers from the NEC2 models in antenna/ (SIM). Each table is ground gain x tumbling-dipole
+# polarisation match, as the packet quantile the tier needs: tier 1 monopole, half the packets
+# (q50); tier 2 crossed-dipole kit, 9 in 10 (q10). Regenerate with antenna/patterns.py.
+_PATTERNS = json.loads((Path(__file__).resolve().parent / "antenna" / "patterns.json").read_text())["variants"]
+ANT_VARIANT = {"mono": ("mono_mast3m_pvc", "link_q50_db"), "cp": ("cp_mast3m", "link_q10_db")}
+ANT = {k: list(zip(_PATTERNS[name]["el"], _PATTERNS[name][key])) for k, (name, key) in ANT_VARIANT.items()}
+
+
+def ant_db(v, ant: str, el: float) -> float:
+    """Ground antenna gain x satellite polarisation match for the tier's packet quantile."""
+    return interp(ANT[ant], el) + v["ant_model_db"]
 
 
 def db2lin(x: float) -> float:
@@ -200,8 +207,7 @@ def chain_gain(v, two_stage, pa_inline):
 
 
 def dl_margin(v, el, two_stage, pa_inline, ant="cp"):
-    pattern, fade = ANT[ant]
-    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + v[fade] + interp(pattern, el) - fspl_db(el, v["orbit_km"])
+    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + ant_db(v, ant, el) - fspl_db(el, v["orbit_km"])
     t_sys = v["t_sky_k"] + t_of_nf(system_nf(v, two_stage, pa_inline))
     return pr - noise_dbm(t_sys, v["lora_bw_hz"]) - v["lora_snr_sf8_db"]
 
@@ -225,7 +231,7 @@ def stick_port_dbm(v):
 
 
 def ul_margin(v, el, eirp_port_dbm):
-    pr = eirp_port_dbm - v["pigtail_db"] + interp(G_CP, el) + v["fade_q90_db"] - fspl_db(el, v["orbit_km"]) - v["sat_loss_db"]
+    pr = eirp_port_dbm - v["pigtail_db"] + ant_db(v, "cp", el) - fspl_db(el, v["orbit_km"]) - v["sat_loss_db"]
     t_sat = 290 + t_of_nf(v["sat_nf_db"])
     return pr - noise_dbm(t_sat, v["lora_bw_hz"]) - v["lora_snr_sf8_db"]
 
@@ -262,7 +268,7 @@ def box_temp(v):
 def nf_budget_db(el=15.0):
     """Largest system NF that still meets R-DL-2 (tier 2) at typical link inputs (derived requirement)."""
     v = {k: p.typ for k, p in PARAMS.items()}
-    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + v["fade_q90_db"] + interp(G_CP, el) - fspl_db(el, v["orbit_km"])
+    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + ant_db(v, "cp", el) - fspl_db(el, v["orbit_km"])
     n_max = pr - v["lora_snr_sf8_db"]  # noise power that gives 0 dB margin
     t_sys = db2lin(n_max - 30 - K_DBW - lin2db(v["lora_bw_hz"]))
     return lin2db(1 + (t_sys - v["t_sky_k"]) / 290)
@@ -288,8 +294,8 @@ def ds(*names):
 
 
 RX_P = ds("pigtail_db", "stub_db", "presel_db", "sw_il_db", "lim_db", "lna_nf_db", "lna_g_db", "saw_il_db", "split_db", "sx_nf_db")
-DL_P = RX_P + ds("sat_ptx_dbm", "t_sky_k")
-UL_P = ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db", "pigtail_db", "sat_nf_db")
+DL_P = RX_P + ds("sat_ptx_dbm", "t_sky_k", "ant_model_db")
+UL_P = ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db", "pigtail_db", "sat_nf_db", "ant_model_db")
 PWR_P = ds("lna_vdd_ma", "sx_tx_ma", "sx_rx_ma", "w5500_ma", "mcu_ma", "misc_3v3_ma")
 
 CHECKS = [
