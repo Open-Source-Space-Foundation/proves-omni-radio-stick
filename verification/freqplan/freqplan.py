@@ -264,7 +264,9 @@ def parse_aggressor(d: dict, i: int) -> Aggressor:
 
 
 def noise_threshold(nf: Iv, protection: Iv, bw: float) -> Iv:
-    floor = lambda n: -174 + 10 * math.log10(bw) + n
+    def floor(n: float) -> float:
+        return -174 + 10 * math.log10(bw) + n
+
     return Iv(floor(nf.lo) - protection.hi, floor(nf.typ) - protection.typ, floor(nf.hi) - protection.lo)
 
 
@@ -713,7 +715,9 @@ def estimates(board: Board):
 def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding], problems: list[str]) -> str:
     rows = summarize(board, findings)
     agg_status = [worst_status(m) for _, m, _, _ in rows if m]
-    count = lambda xs, s: sum(1 for x in xs if x == s)
+    def count(xs, s):
+        return sum(1 for x in xs if x == s)
+
     tx_status = [t.status for t in txs]
     n_fail = sum(1 for f in findings if f.status == "FAIL")
     lines = [
@@ -761,7 +765,9 @@ def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding],
 
 
 def to_json(board: Board, findings: list[Finding], txs: list[TxFinding], problems: list[str]) -> str:
-    iv = lambda i: [i.lo, i.typ, i.hi]
+    def iv(i: Iv) -> list[float]:
+        return [i.lo, i.typ, i.hi]
+
     return json.dumps({
         "problems": problems,
         "rx": [{"product": f.product.id, "window": f.window.id, "sources": f.product.sources, "freq_hz": iv(f.product.freq),
@@ -781,7 +787,9 @@ def render_svg(board: Board, findings: list[Finding]) -> str:
     range bar per source, drawn at the loudest of its products."""
     W, H, L, R, T, B, WIDE_PX = 900, 440, 64, 16, 40, 48, 3
     lo, hi = board.span
-    x = lambda f: L + (f - lo) / (hi - lo) * (W - L - R)
+    def x(f: float) -> float:
+        return L + (f - lo) / (hi - lo) * (W - L - R)
+
     per_product: dict[str, list[Finding]] = {}
     for f in findings:
         per_product.setdefault(f.product.id, []).append(f)
@@ -800,7 +808,9 @@ def render_svg(board: Board, findings: list[Finding]) -> str:
     thresholds = {w.mode: w.threshold.lo for w in board.windows}
     values = list(stems.values()) + [b[2] for b in bars.values()] + list(thresholds.values())
     y_lo, y_hi = 10 * math.floor(min(values) / 10) - 20, 10 * math.ceil(max(values) / 10) + 10
-    y = lambda v: T + (y_hi - v) / (y_hi - y_lo) * (H - T - B)
+    def y(v: float) -> float:
+        return T + (y_hi - v) / (y_hi - y_lo) * (H - T - B)
+
     s = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" font-family="sans-serif" font-size="11">',
          f'<rect width="{W}" height="{H}" fill="#ffffff"/>',
          f'<text x="{L}" y="22" font-size="13" fill="#111">Products at the LNA input after the isolation budget (worst corner, before SAW and receiver selectivity)</text>',

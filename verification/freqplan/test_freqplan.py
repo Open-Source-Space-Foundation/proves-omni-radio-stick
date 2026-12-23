@@ -149,7 +149,7 @@ class CheckExitCode(unittest.TestCase):
 
     def test_check_accepts_exceptions_file(self):
         excs = exceptions_for(board(SEED_20TH))
-        text = "".join(f'[[exception]]\n' + "".join(f'{k} = "{v}"\n' for k, v in e.items()) for e in excs)
+        text = "".join('[[exception]]\n' + "".join(f'{k} = "{v}"\n' for k, v in e.items()) for e in excs)
         self.assertEqual(self.run_check(BASE + SEED_20TH, text).returncode, 0)
 
 
