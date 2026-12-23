@@ -74,6 +74,7 @@ class Line:
     rise: Iv
     max_harmonic: int
     mix: bool
+    dies: tuple[str, ...]
     isolation: Iv
     measure: str
     part: str
@@ -85,8 +86,10 @@ class Line:
 class Broadband:
     name: str
     symbol_s: float
+    power_factor: Iv
     amplitude: Iv
     rise: Iv
+    dies: tuple[str, ...]
     isolation: Iv
     measure: str
     part: str
@@ -119,6 +122,7 @@ class Product:
     psd: bool
     sources: tuple[str, ...]
     isolation: Iv
+    pinned: bool
 
 
 @dataclass(frozen=True)
@@ -166,8 +170,7 @@ class Board:
     windows: tuple[Window, ...]
     saw: Table
     image_rejection: Iv
-    max_order: int
-    conversion_loss: Iv
+    conversion_loss: dict[str, Iv]
     tx_power: Iv
     tx_channels: tuple[tuple[str, float], ...]
     tx_max_harmonic: int
@@ -230,10 +233,17 @@ def parse_table(d, where: str) -> Table:
     return Table(pts, src, measure)
 
 
+def parse_dies(d: dict, where: str) -> tuple[str, ...]:
+    dies = need(d, "dies", where)
+    if not (isinstance(dies, list) and dies and all(isinstance(x, str) and x for x in dies)):
+        raise BoardError(f"{where}: dies must be a non-empty list of die names, got {dies!r}")
+    return tuple(dies)
+
+
 def common(d: dict, where: str) -> dict:
     measure = need(d, "measure", where)
     return dict(name=d["name"], amplitude=parse_iv(need(d, "amplitude_v", where), f"{where}.amplitude_v", measure),
-                rise=parse_iv(need(d, "rise_s", where), f"{where}.rise_s", measure),
+                rise=parse_iv(need(d, "rise_s", where), f"{where}.rise_s", measure), dies=parse_dies(d, where),
                 isolation=parse_iv(need(d, "isolation_db", where), f"{where}.isolation_db", measure),
                 measure=measure, part=d.get("part", ""), enabled=bool(d.get("enabled", True)), note=d.get("note", ""))
 
@@ -248,7 +258,9 @@ def parse_line(d: dict, where: str) -> Line:
 
 
 def parse_broadband(d: dict, where: str) -> Broadband:
-    return Broadband(symbol_s=float(need(d, "symbol_s", where)), **common(d, where))
+    c = common(d, where)
+    return Broadband(symbol_s=float(need(d, "symbol_s", where)),
+                     power_factor=parse_iv(need(d, "power_factor", where), f"{where}.power_factor", c["measure"]), **c)
 
 
 AGGRESSOR_KINDS = {"line": parse_line, "broadband": parse_broadband}
@@ -302,6 +314,9 @@ def parse_band(d: dict, i: int) -> dict:
     return {"lo_hz": lo, "hi_hz": hi, "name": str(need(d, "name", where)), "safety": bool(need(d, "safety", where))}
 
 
+MIXING_CLASSES = ("same_die", "cross_chip")
+
+
 def parse_board(raw: dict) -> Board:
     an = need(raw, "analysis", "board")
     rej = need(raw, "rejection", "board")
@@ -317,8 +332,8 @@ def parse_board(raw: dict) -> Board:
         aggressors=aggressors, windows=parse_windows(raw),
         saw=parse_table(need(rej, "saw", "rejection"), "rejection.saw"),
         image_rejection=parse_iv(need(rej, "image_rejection_db", "rejection"), "rejection.image_rejection_db"),
-        max_order=int(need(mixing, "max_order", "mixing")),
-        conversion_loss=parse_iv(need(mixing, "conversion_loss_db", "mixing"), "mixing.conversion_loss_db"),
+        conversion_loss={k: parse_iv(need(need(mixing, "conversion_loss_db", "mixing"), k, "mixing.conversion_loss_db"),
+                                     f"mixing.conversion_loss_db.{k}") for k in MIXING_CLASSES},
         tx_power=parse_iv(need(tx, "power_dbm", "tx"), "tx.power_dbm"),
         tx_channels=tuple((c["id"], float(c["freq_hz"])) for c in need(tx, "channel", "tx")),
         tx_max_harmonic=int(need(tx, "max_harmonic", "tx")),
@@ -347,8 +362,10 @@ def trapezoid_dbm(a: float, d: float, n: int, f: float, tr: float) -> float:
     return dbm((c / math.sqrt(2)) ** 2 / 50)
 
 
-def line_code_dbm_per_hz(a: float, t: float, f: float, tr: float) -> float:
-    return dbm(a * a * t / 50 * min(1.0, 1 / (math.pi * f * t)) ** 2 * min(1.0, 1 / (math.pi * f * tr)) ** 2)
+def line_code_dbm_per_hz(a: float, t: float, f: float, tr: float, power_factor: float) -> float:
+    """One-sided PSD envelope (twice the two-sided density) of random NRZ at peak a, scaled by the code's power factor."""
+    return dbm(2 * power_factor * a * a * t / 50
+               * min(1.0, 1 / (math.pi * f * t)) ** 2 * min(1.0, 1 / (math.pi * f * tr)) ** 2)
 
 
 def harmonic_level(a: Line, n: int, f: Iv) -> Iv:
@@ -375,6 +392,11 @@ def min_iv(ivs) -> Iv:
     return Iv(min(i.lo for i in ivs), min(i.typ for i in ivs), min(i.hi for i in ivs))
 
 
+def pinned(a: Line, n: int) -> bool:
+    """False when the tolerance lets harmonic n overlap its neighbours, so its typical frequency is not known."""
+    return n * (a.f0.hi - a.f0.lo) < a.f0.typ
+
+
 def line_products(a: Line, board: Board) -> list[Product]:
     lo, hi = board.span
     n_lo = max(1, math.ceil(lo / a.f0.hi))
@@ -384,7 +406,8 @@ def line_products(a: Line, board: Board) -> list[Product]:
         f = scale(a.f0, n)
         if intersects(f, lo, hi):
             fc = clip(f, board.span)
-            out.append(Product(f"{a.name}*{n}", fc, harmonic_level(a, n, fc), False, (a.name,), a.isolation))
+            out.append(Product(f"{a.name}*{n}", fc, harmonic_level(a, n, fc), False, (a.name,), a.isolation,
+                               pinned(a, n)))
     return out
 
 
@@ -393,10 +416,11 @@ def broadband_products(a: Broadband, board: Board) -> list[Product]:
     for ch in board.raw["channel"]:
         w = next(w for w in board.windows if w.channel == ch["id"])
         f = w.center
-        level = Iv(line_code_dbm_per_hz(a.amplitude.lo, a.symbol_s, f.hi, a.rise.hi),
-                   line_code_dbm_per_hz(a.amplitude.typ, a.symbol_s, f.typ, a.rise.typ),
-                   line_code_dbm_per_hz(a.amplitude.hi, a.symbol_s, f.lo, a.rise.lo))
-        out.append(Product(f"{a.name}@{ch['id']}", f, level, True, (a.name,), a.isolation))
+        pf = a.power_factor
+        level = Iv(line_code_dbm_per_hz(a.amplitude.lo, a.symbol_s, f.hi, a.rise.hi, pf.lo),
+                   line_code_dbm_per_hz(a.amplitude.typ, a.symbol_s, f.typ, a.rise.typ, pf.typ),
+                   line_code_dbm_per_hz(a.amplitude.hi, a.symbol_s, f.lo, a.rise.lo, pf.hi))
+        out.append(Product(f"{a.name}@{ch['id']}", f, level, True, (a.name,), a.isolation, True))
     return out
 
 
@@ -414,28 +438,43 @@ def combine(fa: Iv, m: int, fb: Iv, k: int, sign: int) -> Iv:
     return Iv(0.0, abs(typ), max(-lo, hi))
 
 
+def mixing_terms(fa: Iv, m: int, fb: Iv, kmax: int, span: tuple[float, float]):
+    """Every (k, sign) with m*fa + sign*k*fb in the span, k in 1..kmax. Solves the k ranges, then filters exactly."""
+    s0, s1 = span
+    a = scale(fa, m)
+    ranges = (((s0 - a.hi) / fb.hi, (s1 - a.lo) / fb.lo, 1),
+              ((a.lo - s1) / fb.hi, (a.hi - s0) / fb.lo, -1),
+              ((a.lo + s0) / fb.hi, (a.hi + s1) / fb.lo, -1))
+    terms = set()
+    for k_lo, k_hi, sign in ranges:
+        for k in range(max(1, math.floor(k_lo)), min(kmax, math.ceil(k_hi)) + 1):
+            f = combine(fa, m, fb, k, sign)
+            if intersects(f, *span):
+                terms.add((k, sign, f))
+    return sorted(terms, key=lambda t: (t[0], -t[1]))
+
+
 def mixing_products(board: Board) -> list[Product]:
+    """Two-tone products m*fa +- k*fb for every pair of mixing aggressors, every harmonic pair that lands in the span."""
     mixers = [a for a in board.aggressors if isinstance(a, Line) and a.mix and a.enabled]
     out = []
     for i, a in enumerate(mixers):
         for b in mixers[i + 1:]:
-            for m in range(1, min(board.max_order - 1, a.max_harmonic) + 1):
-                for k in range(1, min(board.max_order - m, b.max_harmonic) + 1):
-                    for sign in (1, -1):
-                        f = combine(a.f0, m, b.f0, k, sign)
-                        if not intersects(f, *board.span):
-                            continue
-                        if sign > 0:
-                            pid = f"{a.name}*{m}+{b.name}*{k}"
-                        elif m * a.f0.typ >= k * b.f0.typ:
-                            pid = f"{a.name}*{m}-{b.name}*{k}"
-                        else:
-                            pid = f"{b.name}*{k}-{a.name}*{m}"
-                        la, lb = harmonic_level(a, m, scale(a.f0, m)), harmonic_level(b, k, scale(b.f0, k))
-                        cl = board.conversion_loss
-                        level = Iv(min(la.lo, lb.lo) - cl.hi, min(la.typ, lb.typ) - cl.typ, min(la.hi, lb.hi) - cl.lo)
-                        out.append(Product(pid, clip(f, board.span), level, False, (a.name, b.name),
-                                           min_iv([a.isolation, b.isolation])))
+            cl = board.conversion_loss["same_die" if set(a.dies) & set(b.dies) else "cross_chip"]
+            iso = min_iv([a.isolation, b.isolation])
+            for m in range(1, a.max_harmonic + 1):
+                la = harmonic_level(a, m, scale(a.f0, m))
+                for k, sign, f in mixing_terms(a.f0, m, b.f0, b.max_harmonic, board.span):
+                    if sign > 0:
+                        pid = f"{a.name}*{m}+{b.name}*{k}"
+                    elif m * a.f0.typ >= k * b.f0.typ:
+                        pid = f"{a.name}*{m}-{b.name}*{k}"
+                    else:
+                        pid = f"{b.name}*{k}-{a.name}*{m}"
+                    lb = harmonic_level(b, k, scale(b.f0, k))
+                    level = Iv(min(la.lo, lb.lo) - cl.hi, min(la.typ, lb.typ) - cl.typ, min(la.hi, lb.hi) - cl.lo)
+                    out.append(Product(pid, clip(f, board.span), level, False, (a.name, b.name), iso,
+                                       pinned(a, m) and pinned(b, k)))
     return out
 
 
@@ -447,10 +486,10 @@ def products(board: Board) -> list[Product]:
     return out + mixing_products(board)
 
 
-def distance(f: Iv, c: Iv) -> Iv:
-    """|f - c| over two intervals: nearest, typical, farthest."""
+def distance(f: Iv, c: Iv, pinned: bool) -> Iv:
+    """|f - c| over two intervals: nearest, typical, farthest. An unpinned f has no known typical, so typical = nearest."""
     nearest = max(0.0, c.lo - f.hi, f.lo - c.hi)
-    return Iv(nearest, abs(f.typ - c.typ), max(abs(f.hi - c.lo), abs(c.hi - f.lo)))
+    return Iv(nearest, abs(f.typ - c.typ) if pinned else nearest, max(abs(f.hi - c.lo), abs(c.hi - f.lo)))
 
 
 def image_centers(w: Window) -> list[Iv]:
@@ -458,16 +497,17 @@ def image_centers(w: Window) -> list[Iv]:
     return [Iv(c.lo + i2.lo, c.typ + i2.typ, c.hi + i2.hi), Iv(c.lo - i2.hi, c.typ - i2.typ, c.hi - i2.lo)]
 
 
-def rejection(f: Iv, w: Window, board: Board) -> tuple[Iv, Iv]:
-    direct = distance(f, w.center)
-    images = [distance(f, c) for c in image_centers(w)]
+def rejection(f: Iv, pinned: bool, w: Window, board: Board) -> tuple[Iv, Iv]:
+    direct = distance(f, w.center, pinned)
+    images = [distance(f, c, pinned) for c in image_centers(w)]
 
     def rx(col: str) -> float:
         d = getattr(direct, col)
         via_image = getattr(board.image_rejection, col) + min(w.selectivity.at(getattr(i, col), col) for i in images)
         return min(w.selectivity.at(d, col), via_image)
 
-    saw = Iv(board.saw.extreme(f.lo, f.hi, "lo", min), board.saw.at(f.typ, "typ"), board.saw.extreme(f.lo, f.hi, "hi", max))
+    saw_typ = board.saw.at(f.typ, "typ") if pinned else board.saw.extreme(f.lo, f.hi, "typ", min)
+    saw = Iv(board.saw.extreme(f.lo, f.hi, "lo", min), saw_typ, board.saw.extreme(f.lo, f.hi, "hi", max))
     return direct, Iv(rx("lo") + saw.lo, rx("typ") + saw.typ, rx("hi") + saw.hi)
 
 
@@ -478,7 +518,7 @@ def status_of(margin: Iv) -> str:
 def finding(p: Product, w: Window, board: Board) -> Finding:
     bw_db = 10 * math.log10(w.bw) if p.psd else 0.0
     level = Iv(p.level.lo + bw_db, p.level.typ + bw_db, p.level.hi + bw_db)
-    offset, rej = rejection(p.freq, w, board)
+    offset, rej = rejection(p.freq, p.pinned, w, board)
     iso, thr = p.isolation, w.threshold
     margin = Iv(thr.lo - (level.hi - iso.lo - rej.lo), thr.typ - (level.typ - iso.typ - rej.typ),
                 thr.hi - (level.lo - iso.hi - rej.hi))
@@ -527,6 +567,7 @@ def fingerprint(board: Board, f: Finding | TxFinding) -> str:
         "mode": next(m for m in raw["mode"] if m["id"] == f.window.mode),
         "rejection": raw["rejection"],
         "receiver": raw["receiver"],
+        "span_hz": raw["analysis"]["span_hz"],
         "mixing": raw["mixing"] if len(f.product.sources) > 1 else None,
     })
 
@@ -541,6 +582,9 @@ def parse_exceptions(raw: dict) -> list[dict]:
             need(e, k, f"exception[{i}]")
         if e["check"] not in ("FP-RX", "FP-TX"):
             raise BoardError(f"exception[{i}]: check must be FP-RX or FP-TX, got {e['check']!r}")
+        for k in ("reason", "approver", "date"):
+            if not str(e[k]).strip():
+                raise BoardError(f"exception[{i}]: '{k}' must not be empty")
         out.append({k: str(e[k]) for k in EXCEPTION_FIELDS})
     return out
 
@@ -548,7 +592,13 @@ def parse_exceptions(raw: dict) -> list[dict]:
 def check(board: Board, exceptions: list[dict], findings) -> list[str]:
     """Reasons the board is blocked. Empty means it passes."""
     by_key = {(e["check"], e["target"]): e for e in exceptions}
+    status = {(f.check, f.target): f.status for f in findings}
     problems = []
+    for key in by_key:
+        if key not in status:
+            problems.append(f"{key[0]} {key[1]}: stale exception, the target matches no finding")
+        elif status[key] != "FAIL":
+            problems.append(f"{key[0]} {key[1]}: stale exception, the finding is now {status[key]}")
     for f in findings:
         if f.status != "FAIL":
             continue
@@ -619,7 +669,8 @@ GROUP_ABOVE = 4
 
 
 def inband_rows(board: Board, findings: list[Finding]):
-    """Products intersecting the in-band range. A dense comb (more than GROUP_ABOVE harmonics of one source) is one row."""
+    """Products intersecting the in-band range. More than GROUP_ABOVE products from one source or one mixing pair
+    make one row."""
     by_product: dict[str, list[Finding]] = {}
     for f in findings:
         if intersects(f.product.freq, *board.inband):
@@ -627,14 +678,16 @@ def inband_rows(board: Board, findings: list[Finding]):
     groups: dict[str, list[list[Finding]]] = {}
     for pid, fs in by_product.items():
         p = fs[0].product
-        key = p.sources[0] if len(p.sources) == 1 and not p.psd else pid
-        groups.setdefault(key, []).append(fs)
+        groups.setdefault(pid if p.psd else p.sources, []).append(fs)
     rows = []
     for key, members in groups.items():
         if len(members) > GROUP_ABOVE:
-            ns = sorted(int(fs[0].product.id.rsplit("*", 1)[1]) for fs in members)
             flat = [f for fs in members for f in fs]
-            rows.append((f"{key}*{ns[0]}..{ns[-1]} ({len(members)} harmonics)", flat))
+            if len(key) == 1:
+                ns = sorted(int(fs[0].product.id.rsplit("*", 1)[1]) for fs in members)
+                rows.append((f"{key[0]}*{ns[0]}..{ns[-1]} ({len(members)} harmonics)", flat))
+            else:
+                rows.append((f"{' x '.join(key)} ({len(members)} mixing products)", flat))
         else:
             rows += [(fs[0].product.id, fs) for fs in members]
     return sorted(rows, key=lambda r: (-STATUS_ORDER[worst_status(r[1])], min(f.margin.lo for f in r[1])))
@@ -660,6 +713,13 @@ def inband_table(board: Board, findings: list[Finding]) -> list[str]:
         out.append(f"| {label} | {freq} | {level} | {num(w.product.isolation.lo)} | " + " | ".join(offs)
                    + f" | {num(w.margin.lo)} | {ICON[worst_status(fs)]} {worst_status(fs)} |")
     return out
+
+
+def blocking_section(problems: list[str]) -> list[str]:
+    if not problems:
+        return []
+    return ["### Blocking findings", "", f"`freqplan.py --check` blocks on these {len(problems)} findings.", "",
+            *[f"- {p}" for p in problems], ""]
 
 
 def window_table(board: Board) -> list[str]:
@@ -744,10 +804,11 @@ def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding],
         *window_table(board),
         "",
         "Offset is product minus channel centre (typical), with the nearest approach over all tolerances in brackets. "
-        f"Sources with more than {GROUP_ABOVE} harmonics in band are grouped into one row.",
+        f"A source with more than {GROUP_ABOVE} harmonics in band, or a mixing pair with more than {GROUP_ABOVE} products, is one row.",
         "",
         *inband_table(board, findings),
         "",
+        *blocking_section(problems),
         "## 3. TX harmonics",
         "",
         *tx_table(txs),

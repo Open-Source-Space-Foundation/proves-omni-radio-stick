@@ -13,10 +13,13 @@ assumptions = [
   "Spurs are injected at the LNA input. The SAW after the LNA rejects them; the preselector ahead of the LNA does not.",
   "A CW spur inside the LoRa channel acts as in-band noise after dechirping, so it must sit protection_db below the noise floor.",
   "Harmonic levels follow the trapezoid envelope (Paul, Introduction to EMC): c_n = 2 A d min(1, 1/(pi n d)) min(1, 1/(pi f tr)), into 50 ohm.",
-  "Broadband line codes use the PSD envelope S(f) = (A^2 T / 50) min(1, 1/(pi f T))^2 min(1, 1/(pi f tr))^2 times the channel bandwidth.",
-  "Clock tolerances are independent intervals, also for clocks locked to the same crystal. This widens mixing intervals slightly.",
-  "A mixing product takes the weaker of its two input harmonics minus the conversion loss, and the lower of the two isolation budgets.",
-  "Harmonic frequency intervals are clipped to the analysis span. A level corner uses the lowest in-span frequency, which overstates it by at most 20 log10(437/380) = 1.2 dB.",
+  "Broadband line codes use the one-sided PSD envelope S(f) = 2 P (A^2 T / 50) min(1, 1/(pi f T))^2 min(1, 1/(pi f tr))^2 times the channel bandwidth. P is the code's power relative to NRZ at the same peak A (MLT-3: 0.5). The NRZ envelope shape is kept for MLT-3.",
+  "Clock tolerances are independent intervals, also for clocks locked to the same crystal. This widens mixing intervals, more so at high harmonic numbers. It is conservative.",
+  "A mixing product m fa +- k fb is one mixing event between harmonic m of A and harmonic k of B. It takes the weaker of the two harmonics minus the conversion loss of the pair class, and the lower of the two isolation budgets. Every (m, k) up to each aggressor's max_harmonic that lands in the span is checked; there is no total-order cut.",
+  "Conversion loss class: same_die when the two aggressors share a die (their dies lists intersect), cross_chip otherwise, where the signals must meet in a shared rail or the LNA.",
+  "The SMPS combs (poe_pd, buck_3v3) do not mix. Their f_sw is uncertain, so their own comb already lands anywhere in the span, and a mixing product with a clock sits at least the conversion loss below its parent comb harmonic. Leaving them out also bounds runtime.",
+  "A product whose tolerance lets adjacent harmonics overlap (n (f0.hi - f0.lo) >= f0.typ) has no known typical frequency. Its typical offset is the nearest offset and its typical SAW rejection is the lowest over its interval. A mixing product is unpinned when either parent harmonic is.",
+  "Harmonic frequency intervals are clipped to the analysis span. A level corner uses the lowest in-span frequency, which overstates it by at most 20 log10(437/380) = 1.2 dB. The typical level of an unpinned comb harmonic is clipped the same way.",
   "The receiver LO follows Doppler (GRC tunes for it) and carries the TCXO error, so the channel centre is an interval.",
   "Selectivity is keyed by the offset from the tuned channel centre and is 0 dB inside BW/2. The image path is checked on both sides of the channel.",
   "Rejection lower corners are the minimum of each term over the product's frequency interval, taken separately. This is conservative.",
@@ -87,12 +90,14 @@ saw = { points = [
   [1000e6, 35, 46, 46],
 ], src = "DS: SF2446E p.1 (https://www.rfmi.co/pdf/Datasheet/sf2446e.pdf) stopband min/typ 0.3-386.6 MHz 45/54, 386.6-396.6 46/52, 474.8-480.8 45/54, 480.8-680 45/50, 680-1000 35/46 dB relative to passband IL; 396.6-474.8 MHz is unspecified: EST read from the p.2 plot (400 MHz 57, 417 MHz 27, 419.5 MHz 20, 450 MHz 27, 470 MHz 45 dB) with lo = plot - 10 dB, hi = plot + 3 dB", measure = "VNA S21 of the fitted SAW on the board, 380 to 500 MHz" }
 
-[mixing]
-max_order = 4
-conversion_loss_db = { iv = [20, 30, 40], src = "EST: mixing in unintended nonlinearities (I/O cells, ESD diodes, LNA) for orders 2 to 4", measure = "Spectrum analyzer at the LNA input with the clocks running, read the mixing products against their parent harmonics" }
+[mixing.conversion_loss_db]
+same_die = { iv = [20, 30, 40], src = "EST: both signals on one die or one clock tree, mixing in that die's own I/O cells, clock buffers and supply", measure = "Near-field probe over the die and spectrum analyzer at the LNA input with each clock toggled on and off; read each mixing product against its two parent harmonics" }
+cross_chip = { iv = [40, 60, 80], src = "EST: signals from different chips must meet in a common nonlinearity (a shared rail, ESD diodes, or the LNA)", measure = "Sniff the LNA input with a spectrum analyzer while toggling each clock; read each cross-chip product against its two parent harmonics" }
 
 # Aggressors. kind = "line": periodic trapezoid (f0_hz, amplitude_v peak-to-peak swing, duty, rise_s, max_harmonic).
-# kind = "broadband": random-data line code (symbol_s, amplitude_v peak, rise_s).
+# kind = "broadband": random-data line code (symbol_s, amplitude_v peak, rise_s, power_factor = power relative to NRZ at the same peak).
+# dies lists every die the signal is generated on or received by. Two mixing aggressors that share a die use the
+# same_die conversion loss; any other pair uses cross_chip. mix = true marks a line that takes part in two-tone mixing.
 # isolation_db is the layout coupling budget from the source to the LNA input.
 
 [[aggressor]]
@@ -100,6 +105,7 @@ name = "xtal_mcu"
 kind = "line"
 part = "ABM8-272-T3 on RP2354A XOSC"
 enabled = true
+dies = ["rp2354a"]
 mix = true
 f0_hz = { nominal = 12e6, ppm = 30, src = "DS: RP2350 hardware design guide section 4 p.13 (https://datasheets.raspberrypi.com/rp2350/hardware-design-with-rp2350.pdf), ABM8-272-T3 12 MHz +-30 ppm" }
 amplitude_v = { iv = [0.5, 1.0, 3.3], src = "EST: XOUT swing, sine-like at the crystal, square inside the XOSC" }
@@ -108,12 +114,14 @@ rise_s = { iv = [1e-9, 3e-9, 10e-9], src = "EST: XOSC inverter edge" }
 max_harmonic = 50
 isolation_db = { iv = [60, 70, 85], src = "EST: on-board coupling budget, crystal on the far side of the MCU from the RF section, LNA under a shield can" }
 measure = "Near-field probe over the crystal and spectrum analyzer at the LNA input (terminated antenna port), read the 36th and 37th harmonics"
+note = "Mixes: the XOSC square-up and the PLL reference share the RP2354A die and supply with every derived clock."
 
 [[aggressor]]
 name = "sysclk"
 kind = "line"
 part = "RP2354A clk_sys"
 enabled = true
+dies = ["rp2354a"]
 mix = true
 f0_hz = { nominal = 150e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4 (https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf), SDK default SYS PLL 12 MHz x 125 = 1500 MHz /5/2 = 150 MHz, locked to xtal_mcu" }
 amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die clock tree at DVDD 1.1 V" }
@@ -122,13 +130,15 @@ rise_s = { iv = [0.1e-9, 0.3e-9, 1e-9], src = "EST: on-die clock edge" }
 max_harmonic = 10
 isolation_db = { iv = [70, 80, 95], src = "EST: on-die source, couples through supply and ground pins and package" }
 measure = "Spectrum analyzer at the LNA input with the MCU running and idle, read 450 MHz and the mixing products near 438 MHz"
+note = "Mixes: the clock tree drives every RP2354A I/O cell and the core supply current."
 
 [[aggressor]]
 name = "vco_sys"
 kind = "line"
 part = "RP2354A PLL_SYS VCO"
 enabled = true
-mix = false
+dies = ["rp2354a"]
+mix = true
 f0_hz = { nominal = 1500e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4, SDK default PLL_SYS VCO 1500 MHz" }
 amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die VCO swing" }
 duty = 0.5
@@ -136,13 +146,15 @@ rise_s = { iv = [0.05e-9, 0.1e-9, 0.3e-9], src = "EST: on-die VCO edge" }
 max_harmonic = 3
 isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
 measure = "Spectrum analyzer at the LNA input near 1500 MHz with the MCU running"
+note = "Mixes: strongest on-die signal, shares the RP2354A supply with the clock tree."
 
 [[aggressor]]
 name = "vco_usb"
 kind = "line"
 part = "RP2354A PLL_USB VCO"
 enabled = true
-mix = false
+dies = ["rp2354a"]
+mix = true
 f0_hz = { nominal = 1200e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4, SDK default PLL_USB 12 MHz x 100 = 1200 MHz VCO" }
 amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die VCO swing" }
 duty = 0.5
@@ -150,14 +162,15 @@ rise_s = { iv = [0.05e-9, 0.1e-9, 0.3e-9], src = "EST: on-die VCO edge" }
 max_harmonic = 3
 isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
 measure = "Spectrum analyzer at the LNA input near 1200 MHz with the MCU running"
-note = "The pico-sdk starts PLL_USB by default. Disable it in firmware if USB is unused."
+note = "Mixes: on the RP2354A die with the system clocks. The pico-sdk starts PLL_USB by default. Disable it in firmware if USB is unused."
 
 [[aggressor]]
 name = "clk_usb"
 kind = "line"
 part = "RP2354A clk_usb"
 enabled = true
-mix = false
+dies = ["rp2354a"]
+mix = true
 f0_hz = { nominal = 48e6, ppm = 30, src = "DS: RP2350 DS section 8.6.4, SDK default USB PLL 1200 MHz /5/5 = 48 MHz, locked to xtal_mcu" }
 amplitude_v = { iv = [0.5, 1.1, 1.1], src = "EST: on-die clock at DVDD 1.1 V" }
 duty = 0.5
@@ -165,14 +178,15 @@ rise_s = { iv = [0.1e-9, 0.3e-9, 1e-9], src = "EST: on-die clock edge" }
 max_harmonic = 12
 isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
 measure = "Spectrum analyzer at the LNA input at 432 MHz with USB enabled and disabled"
-note = "Enabled because the pico-sdk runs clk_usb by default."
+note = "Mixes: on-die clock. Enabled because the pico-sdk runs clk_usb by default."
 
 [[aggressor]]
 name = "spi_sx"
 kind = "line"
 part = "RP2354A SPI0 SCK to both SX1268"
 enabled = true
-mix = false
+dies = ["rp2354a", "sx1268"]
+mix = true
 f0_hz = { nominal = 9.375e6, ppm = 30, src = "EST: firmware choice 150 MHz / 16, locked to xtal_mcu" }
 amplitude_v = { iv = [3.0, 3.3, 3.6], src = "DS: 3.3 V IOVDD +-10 %" }
 duty = 0.5
@@ -180,13 +194,15 @@ rise_s = { iv = [1e-9, 2e-9, 4e-9], src = "EST: RP2354A GPIO, default drive and 
 max_harmonic = 60
 isolation_db = { iv = [60, 70, 85], src = "EST: SPI traces run to the SX1268 next to the RF section; series resistor at the MCU, inner-layer routing" }
 measure = "Read the SPI divider from firmware, scope SCK, near-field probe along the SPI route"
+note = "Mixes: driven by RP2354A I/O cells and received by the SX1268 input buffers, so it meets the RP2354A clocks and the TCXO on a die."
 
 [[aggressor]]
 name = "spi_w5500"
 kind = "line"
 part = "RP2354A SPI1 SCK to W5500"
 enabled = true
-mix = false
+dies = ["rp2354a", "w5500"]
+mix = true
 f0_hz = { nominal = 25e6, ppm = 30, src = "EST: firmware choice 150 MHz / 6, under the W5500 33.3 MHz guaranteed SPI clock (W5500 DS v1.0.2 pp.62-63, https://cdn.sparkfun.com/datasheets/Dev/Arduino/Shields/W5500_datasheet_v1.0.2_1.pdf)" }
 amplitude_v = { iv = [3.0, 3.3, 3.6], src = "DS: 3.3 V IOVDD +-10 %" }
 duty = 0.5
@@ -194,12 +210,14 @@ rise_s = { iv = [1e-9, 2e-9, 4e-9], src = "EST: RP2354A GPIO, default drive and 
 max_harmonic = 25
 isolation_db = { iv = [60, 70, 85], src = "EST: digital-side route, away from the RF section" }
 measure = "Read the SPI divider from firmware, scope SCK, near-field probe along the SPI route"
+note = "Mixes: driven by RP2354A I/O cells and received by the W5500 input buffers, so it meets both dies' clocks."
 
 [[aggressor]]
 name = "xtal_eth"
 kind = "line"
 part = "25 MHz crystal on W5500"
 enabled = true
+dies = ["w5500"]
 mix = true
 f0_hz = { nominal = 25e6, ppm = 30, src = "DS: W5500 DS v1.0.2 section 5.5.3 p.61, crystal 25 MHz +-30 ppm" }
 amplitude_v = { iv = [0.5, 1.2, 3.3], src = "EST: XO swing" }
@@ -208,12 +226,14 @@ rise_s = { iv = [1e-9, 3e-9, 10e-9], src = "EST: XO edge" }
 max_harmonic = 25
 isolation_db = { iv = [60, 70, 85], src = "EST: on-board coupling budget, Ethernet corner of the board" }
 measure = "Near-field probe over the W5500 crystal, spectrum analyzer at the LNA input at 425 and 450 MHz"
+note = "Mixes: W5500 oscillator, shares the die with its PLL and PHY."
 
 [[aggressor]]
 name = "w5500_pll"
 kind = "line"
 part = "W5500 internal PLL clock"
 enabled = true
+dies = ["w5500"]
 mix = true
 f0_hz = { nominal = 150e6, ppm = 30, src = "EST: W5500 internal PLL_CLK frequency is not published; 150 MHz is the commonly reported value, locked to xtal_eth" }
 amplitude_v = { iv = [0.5, 1.2, 1.2], src = "EST: on-die clock at 1.2 V core" }
@@ -222,13 +242,16 @@ rise_s = { iv = [0.1e-9, 0.3e-9, 1e-9], src = "EST: on-die clock edge" }
 max_harmonic = 10
 isolation_db = { iv = [70, 80, 95], src = "EST: on-die source" }
 measure = "Near-field probe on the W5500 package, find the PLL line and its harmonics"
+note = "Mixes: on the W5500 die with the oscillator and PHY drivers."
 
 [[aggressor]]
 name = "eth_100"
 kind = "broadband"
 part = "W5500 100BASE-TX line"
 enabled = true
+dies = ["w5500"]
 symbol_s = 8e-9
+power_factor = { iv = [0.5, 0.5, 0.5], src = "SPEC: IEEE 802.3 clause 25 and ANSI X3.263 TP-PMD send scrambled data as MLT-3 on the levels -A, 0, +A; the MLT-3 state machine sits at 0 half the time, so the average power is A^2/2 against A^2 for NRZ at the same peak (derived from the level set, not a number stated in the standard)" }
 amplitude_v = { iv = [0.95, 1.0, 1.05], src = "SPEC: ANSI X3.263 TP-PMD (100BASE-TX), differential output 950 to 1050 mV peak, MLT-3 at 125 MBd" }
 rise_s = { iv = [3e-9, 4e-9, 5e-9], src = "SPEC: ANSI X3.263 TP-PMD rise and fall time 3 to 5 ns" }
 isolation_db = { iv = [60, 75, 90], src = "EST: magnetics, common-mode choke, cable shield bond at the gland, Ethernet corner of the board" }
@@ -239,7 +262,8 @@ name = "eth_10"
 kind = "line"
 part = "W5500 10BASE-T line"
 enabled = true
-mix = false
+dies = ["w5500"]
+mix = true
 f0_hz = { nominal = 10e6, ppm = 100, src = "SPEC: IEEE 802.3 clause 14, Manchester 10 Mb/s, all-ones pattern fundamental 10 MHz, +-0.01 %" }
 amplitude_v = { iv = [4.4, 5.0, 5.6], src = "SPEC: IEEE 802.3 clause 14.3.1.2.1, 2.2 to 2.8 V peak differential" }
 duty = 0.5
@@ -247,13 +271,14 @@ rise_s = { iv = [10e-9, 20e-9, 30e-9], src = "EST: 10BASE-T transmit filter, har
 max_harmonic = 60
 isolation_db = { iv = [60, 75, 90], src = "EST: same path as eth_100" }
 measure = "Force 10BASE-T, spectrum analyzer at the LNA input at 430 and 440 MHz"
-note = "Runs only when the link falls back to 10 Mb/s. Evaluated so the fallback is covered."
+note = "Mixes: the PHY line driver shares the W5500 die with its clocks. Runs only when the link falls back to 10 Mb/s. Evaluated so the fallback is covered."
 
 [[aggressor]]
 name = "tcxo"
 kind = "line"
 part = "SX1268 32 MHz TCXO"
 enabled = true
+dies = ["sx1268"]
 mix = true
 f0_hz = { nominal = 32e6, ppm = 2, src = "DS: 0.5 ppm TCXO, 2 ppm with aging and temperature (V0 tcxo_ppm)" }
 amplitude_v = { iv = [0.6, 0.8, 1.2], src = "EST: clipped-sine TCXO output, 0.8 Vpp typical" }
@@ -262,12 +287,14 @@ rise_s = { iv = [3e-9, 5e-9, 8e-9], src = "EST: clipped sine, slow edges" }
 max_harmonic = 20
 isolation_db = { iv = [60, 70, 85], src = "EST: TCXO sits next to the SX1268, inside the RF section" }
 measure = "Near-field probe on the TCXO output, spectrum analyzer at the LNA input at 416 and 448 MHz"
+note = "Mixes: the TCXO drives the SX1268 XTA input, where it meets the SPI clock."
 
 [[aggressor]]
 name = "poe_pd"
 kind = "line"
 part = "Ag9905M PoE PD module"
 enabled = true
+dies = ["poe"]
 mix = false
 f0_hz = { iv = [100e3, 250e3, 500e3], src = "EST: Ag9900 series DS V2.4 (https://cdn.sparkfun.com/assets/6/9/b/9/7/Ag9900M-datasheet-ultra-miniature-isolated-Power-over-Ethernet-POE-module.pdf) does not publish the switching frequency; discontinuous below 200 mA (p.6, p.19)" }
 amplitude_v = { iv = [5, 10, 20], src = "EST: secondary switch node swing inside the module" }
@@ -276,12 +303,14 @@ rise_s = { iv = [10e-9, 20e-9, 50e-9], src = "EST: flyback secondary edge" }
 max_harmonic = 10000
 isolation_db = { iv = [70, 80, 95], src = "EST: module body plus output LC filter, module at the far end of the board from the LNA" }
 measure = "Scope on the module output and near-field probe over the module to find f_sw; spectrum analyzer at the LNA input"
+note = "Does not mix: f_sw is unpublished, so its comb already spans every channel; see the SMPS assumption."
 
 [[aggressor]]
 name = "buck_3v3"
 kind = "line"
 part = "TBD"
 enabled = true
+dies = ["buck"]
 mix = false
 f0_hz = { iv = [0.5e6, 1.2e6, 2.2e6], src = "EST: 3.3 V buck not chosen yet, typical switching frequencies" }
 amplitude_v = { iv = [4.5, 5.0, 5.5], src = "EST: switch node swings the 5 V input" }
@@ -290,6 +319,7 @@ rise_s = { iv = [1e-9, 3e-9, 10e-9], src = "EST: modern integrated buck switch-n
 max_harmonic = 5000
 isolation_db = { iv = [70, 80, 95], src = "EST: buck on the far side of the board, small switch-node copper, input and output caps tight, LNA under a shield can" }
 measure = "Pick the part, then scope the switch node (edge and ringing) and near-field probe; spectrum analyzer at the LNA input"
+note = "Does not mix: part TBD with uncertain f_sw, so its comb already spans every channel; see the SMPS assumption."
 
 [tx]
 power_dbm = { iv = [20.5, 22.0, 22.0], src = "DS: SX1268 +22 dBm max at the chip (V0 sx_ptx_dbm)" }
