@@ -73,8 +73,9 @@ def findings_for(b, product_id):
 
 
 def findings_of(b, pool):
-    """Findings of a chosen pool of products, for tests that need only some of the board's products."""
-    return [fp.finding(p, w, b) for p in pool for w in b.windows]
+    """Findings of a chosen pool of products, sharing one rejection memo as rx_findings does."""
+    memo = {}
+    return [fp.finding(p, w, b, memo) for p in pool for w in b.windows]
 
 
 def problems(b, exceptions=()):
@@ -430,6 +431,17 @@ class ReceiveSpurs(unittest.TestCase):
         self.assertEqual(f.rejection.typ, 0, "typ SAW is the minimum over 380..500 MHz, 0 in the passband")
         pinned = findings_for(b, "pin*20")[CH]
         self.assertAlmostEqual(pinned.offset.typ, 600e3, delta=1, msg="a pinned harmonic keeps its own typical offset")
+
+    def test_pinned_and_unpinned_products_on_one_interval_keep_their_own_offsets(self):
+        b = board(clock("loose", (21.4e6, 21.9e6, 22.9e6)) + clock("tight", (42.8e6, 43.8e6, 45.8e6)))
+        got = {f.product.id: f for f in findings_of(b, fp.own_products(b)) if f.window.id == CH}
+        loose, tight = got["loose*20"], got["tight*10"]
+        self.assertEqual((loose.product.freq.lo, loose.product.freq.hi), (tight.product.freq.lo, tight.product.freq.hi),
+                         "both span 428..458 MHz")
+        self.assertFalse(loose.product.pinned, "20 x 1.5 MHz spread = 30 MHz >= 21.9 MHz spacing")
+        self.assertTrue(tight.product.pinned, "10 x 3 MHz spread = 30 MHz < 43.8 MHz spacing")
+        self.assertEqual(loose.offset.typ, 0, "unpinned: typical offset is the nearest, the interval covers the channel")
+        self.assertAlmostEqual(tight.offset.typ, 600e3, delta=1, msg="pinned: 438.0 - 437.4 MHz")
 
     def test_spur_at_450_mhz_gets_saw_rejection(self):
         def flat_saw(raw):
