@@ -37,6 +37,7 @@ assumptions = [
   "A product exists in the operating states its aggressors share. A finding in states where the radio does not receive is reported but does not block. Only a decision's `scopes` may place an aggressor in such states alone.",
   "Pinned products in one window whose typical frequencies agree to 1 Hz and whose intervals overlap lock to the same crystal or crystals and sit on one line. The line is judged as a whole: worst corner = in-phase voltage sum of the members' worst-corner levels, typical = power sum of their typical levels. Products from two crystals that share a typical frequency are summed the same way, which is conservative.",
   "Unpinned products stand alone. Nothing fixes their frequency or phase relative to each other, so they are not coherent with each other or with a pinned line.",
+  "Distinct products that fall inside one channel are judged one by one. Their powers are not added across frequencies, although the receiver sees their sum as noise. Only products on one coincident line are added.",
 ]
 
 [receiver]
@@ -113,7 +114,22 @@ decision = "D5"
 
 # Design decisions. The schematic and the firmware must follow each one. `requires` lists the board.toml values it
 # sets as { path = "key[name].key", equals | contains | length = value }; the board fails to parse when one differs.
-# approved_by and approved_on are filled in by the approver only, never by an agent (#25). Empty means pending.
+# approved_by, approved_on and approved_fingerprint are filled in by the approver only, never by an agent (#25).
+# Empty means pending. approved_fingerprint is the content fingerprint results.md shows for the decision; when the
+# statement, why, requires or scopes change, the fingerprint no longer matches and the approval lapses.
+[[decision]]
+id = "D0"
+statement = "The evaluation scope is fixed: the operating states and whether each receives, the states each aggressor lives in and whether it is enabled, the inputs of each mixer, and the aggressors each decision scopes. results.md draws it out under Evaluation scope."
+why = "These fields decide whether a product is judged at all. Splitting the receive state, moving an aggressor into a state without receive, disabling it, dropping a mixer input or widening a decision's scopes each remove a FAIL without changing a level. Pinning their digest makes any such edit fail to parse until this decision changes in the same commit, where a reviewer sees it and its approval lapses."
+source = "Round 4 review: four edits to board.toml silenced a seeded on-channel FAIL (clk_usb at 12.6 MHz, sysclk*3 - clk_usb*1 in the RP2354A on 437.400 MHz)"
+requires = [
+  { path = "evaluation_scope", sha256 = "d839ea0dc2fa71b9f6834343156b3e812886a86f4ad034c6f749e174af79d20e" },
+]
+guard = "The board fails to parse when the digest differs. freqplan.py --print-scope-digest prints the new digest for a deliberate change."
+approved_by = ""
+approved_on = ""
+approved_fingerprint = ""
+
 [[decision]]
 id = "D1"
 statement = "SPI0 (SX1268) SCK = clk_peri 150 MHz / 10 = 15.0 MHz: PL022 CPSDVSR 2, SCR 4. Requires clk_sys = clk_peri = 150 MHz (SYS PLL 12 MHz x 125 / 5 / 2). Must stay at or below the SX1268 16 MHz maximum."
@@ -127,6 +143,7 @@ requires = [
 guard = "CI runs freqplan.py --check on every commit, so a divider change re-runs the check. aggressor[spi_sx].f_allowed_hz rejects a clock above 16 MHz at parse."
 approved_by = ""
 approved_on = ""
+approved_fingerprint = ""
 
 [[decision]]
 id = "D2"
@@ -140,6 +157,7 @@ requires = [
 guard = "CI freqplan.py --check; aggressor[spi_w5500].f_allowed_hz rejects a clock above 33.3 MHz at parse."
 approved_by = ""
 approved_on = ""
+approved_fingerprint = ""
 
 [[decision]]
 id = "D3"
@@ -157,6 +175,7 @@ requires = [
 guard = "CI freqplan.py --check; aggressor[buck_3v3].f_allowed_hz holds the sync frequency inside the TPS54218 CLK-mode range 300 kHz to 2 MHz."
 approved_by = ""
 approved_on = ""
+approved_fingerprint = ""
 
 [[decision]]
 id = "D4"
@@ -170,6 +189,7 @@ requires = [
 guard = "Adding a channel adds its windows to every finding; CI re-runs the check."
 approved_by = ""
 approved_on = ""
+approved_fingerprint = ""
 
 [[decision]]
 id = "D5"
@@ -184,6 +204,7 @@ scopes = ["buck_3v3_freerun"]
 guard = "The boot state is declared receive = false only with this reason. Bench: scope NRESET and RT/CLK through power-on and a watchdog reset."
 approved_by = ""
 approved_on = ""
+approved_fingerprint = ""
 
 [[decision]]
 id = "D6"
@@ -199,6 +220,7 @@ requires = [
 guard = "CI freqplan.py --check. Bench: spectrum analyzer on the SX1268 VBAT and W5500 VDD pins with the buck loaded, filter fitted and bypassed."
 approved_by = ""
 approved_on = ""
+approved_fingerprint = ""
 
 # Mixers: the nonlinear elements where two signals meet. A product m fa +- k fb is made in every mixer whose inputs
 # include both a and b. law = "switching": level = min(arriving harmonic of a, of b) - conversion_loss_db.

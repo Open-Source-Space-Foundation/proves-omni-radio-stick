@@ -190,10 +190,17 @@ class Decision:
     scopes: tuple[str, ...]  # aggressors allowed to live only in states without receive
     approved_by: str
     approved_on: str
+    approved_fingerprint: str
+    fingerprint: str  # hash of statement, why, requires and scopes as declared
 
     @property
     def approved(self) -> bool:
-        return bool(self.approved_by)
+        return bool(self.approved_by) and self.approved_fingerprint == self.fingerprint
+
+    @property
+    def lapsed(self) -> bool:
+        """Signed, then edited: the signature covers content that is no longer there."""
+        return bool(self.approved_by) and not self.approved
 
 
 @dataclass(frozen=True)
@@ -410,12 +417,19 @@ def check_allowed(d: dict, f0: Iv, where: str) -> None:
                          f"{lo / 1e6:g}..{hi / 1e6:g} MHz ({a['src']})")
 
 
+def enabled(d: dict, where: str) -> bool:
+    flag = d.get("enabled", True)
+    if not isinstance(flag, bool):
+        raise BoardError(f"{where}: enabled must be true or false, got {flag!r}")
+    return flag
+
+
 def common(d: dict, where: str, states: dict[str, State]) -> dict:
     measure = need(d, "measure", where)
     return dict(name=d["name"], amplitude=parse_iv(need(d, "amplitude_v", where), f"{where}.amplitude_v", measure),
                 rise=parse_iv(need(d, "rise_s", where), f"{where}.rise_s", measure),
                 isolation=parse_iv(need(d, "isolation_db", where), f"{where}.isolation_db", measure),
-                measure=measure, part=d.get("part", ""), enabled=bool(d.get("enabled", True)), note=d.get("note", ""),
+                measure=measure, part=d.get("part", ""), enabled=enabled(d, where), note=d.get("note", ""),
                 states=parse_states(d.get("states"), where, states))
 
 
@@ -497,6 +511,41 @@ def parse_mixer(d: dict, aggressors: tuple[Aggressor, ...]) -> Mixer:
                  parse_iv(need(d, "output_isolation_db", where), f"{where}.output_isolation_db"), inputs)
 
 
+def canonical_hash(obj) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+SCOPE_PATH = "evaluation_scope"
+SCOPE_DECISION = "D0"
+
+
+def scope_view(raw: dict) -> dict:
+    """What decides whether a product is judged at all: the states and whether each receives, where each aggressor
+    lives and whether it is enabled, what reaches each mixer, and what each decision scopes. Editing any of these can
+    remove a FAIL without touching a level, so decision D0 pins their digest. Effective values, so writing a default
+    out in full changes nothing."""
+    states = need(raw, "operating_state", "board")
+    every_state = sorted(str(s.get("id")) for s in states)
+    aggressors = need(raw, "aggressor", "board")
+    lines = sorted(str(a.get("name")) for a in aggressors if a.get("kind") == "line")
+
+    def inputs(m: dict) -> list[str]:
+        got = m.get("inputs")
+        return lines if got == "all" else sorted(str(i.get("aggressor")) for i in got or [] if isinstance(i, dict))
+
+    return {
+        "states": {str(s.get("id")): {"receive": s.get("receive"), "decision": s.get("decision", "")} for s in states},
+        "aggressors": {str(a.get("name")): {"states": sorted(a.get("states") or every_state),
+                                            "enabled": a.get("enabled", True)} for a in aggressors},
+        "mixers": {str(m.get("id")): inputs(m) for m in need(raw, "mixer", "board")},
+        "scopes": {str(d.get("id")): sorted(d["scopes"]) for d in raw.get("decision", []) if d.get("scopes")},
+    }
+
+
+def scope_digest(raw: dict) -> str:
+    return canonical_hash(scope_view(raw))
+
+
 SEGMENT = r"([A-Za-z_][A-Za-z0-9_]*)(?:\[([A-Za-z0-9_.+-]+)\])?"
 PATH = re.compile(rf"{SEGMENT}(?:\.{SEGMENT})*")
 
@@ -506,7 +555,7 @@ def resolve(raw: dict, path: str):
     A selector matches a list entry's name, id or aggressor, and must match exactly one entry."""
     if not isinstance(path, str) or not PATH.fullmatch(path):
         raise BoardError(f"path {path!r} is malformed: write key or key[name] segments joined by dots")
-    obj = raw
+    obj = {**raw, SCOPE_PATH: scope_view(raw)}
     for key, sel in re.findall(SEGMENT, path):
         if not (isinstance(obj, dict) and key in obj):
             raise BoardError(f"path {path!r} does not resolve: no {key!r}")
@@ -529,6 +578,7 @@ REQUIREMENT_OPS = {
     "equals": same,
     "contains": lambda got, want: isinstance(got, str) and isinstance(want, str) and want in got,
     "length": lambda got, want: isinstance(got, list) and same(len(got), want),
+    "sha256": lambda got, want: canonical_hash(got) == want,
 }
 
 
@@ -542,12 +592,23 @@ def parse_requirement(d, where: str, raw: dict) -> Requirement:
     except BoardError as e:
         raise BoardError(f"{where}: {e}") from e
     if not REQUIREMENT_OPS[op](got, d[op]):
+        if op == "sha256":
+            hint = (" The evaluation scope changed. If that is deliberate, update this digest in the same change "
+                    "(freqplan.py --print-scope-digest) so a reviewer sees it." if path == SCOPE_PATH else "")
+            raise BoardError(f"{where}: {path} hashes to {canonical_hash(got)}, the decision requires sha256 "
+                             f"{d[op]}.{hint}")
         shown = f"{len(got)} long" if op == "length" and isinstance(got, list) else repr(got)
         raise BoardError(f"{where}: {path} is {shown}, the decision requires {op} {d[op]!r}")
     return Requirement(path, op, d[op])
 
 
-DECISION_KEYS = ("id", "statement", "why", "source", "requires", "scopes", "guard", "approved_by", "approved_on")
+APPROVAL_KEYS = ("approved_by", "approved_on", "approved_fingerprint")
+DECISION_KEYS = ("id", "statement", "why", "source", "requires", "scopes", "guard", *APPROVAL_KEYS)
+
+
+def decision_fingerprint(d: dict) -> str:
+    """What an approver signs: the decision's statement, why, requires and scopes as declared."""
+    return canonical_hash({k: d.get(k, []) for k in ("statement", "why", "requires", "scopes")})
 
 
 def parse_decision(d: dict, raw: dict) -> Decision:
@@ -564,13 +625,24 @@ def parse_decision(d: dict, raw: dict) -> Decision:
     scopes = d.get("scopes", [])
     if not (isinstance(scopes, list) and all(isinstance(s, str) for s in scopes)):
         raise BoardError(f"{where}: scopes must be a list of aggressor names")
-    approval = tuple(str(need(d, k, where)).strip() for k in ("approved_by", "approved_on"))
-    if bool(approval[0]) != bool(approval[1]):
-        raise BoardError(f"{where}: approved_by and approved_on are set together or both left empty")
-    if approval[1] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", approval[1]):
-        raise BoardError(f"{where}: approved_on must be a date YYYY-MM-DD, got {approval[1]!r}")
+    by, on, signed = (str(need(d, k, where)).strip() for k in APPROVAL_KEYS)
+    if len({bool(by), bool(on), bool(signed)}) != 1:
+        raise BoardError(f"{where}: approved_by, approved_on and approved_fingerprint are set together or all left empty")
+    if on and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
+        raise BoardError(f"{where}: approved_on must be a date YYYY-MM-DD, got {on!r}")
+    if signed and not re.fullmatch(r"[0-9a-f]{64}", signed):
+        raise BoardError(f"{where}: approved_fingerprint must be a sha256 hex digest, got {signed!r}")
     return Decision(requires=tuple(parse_requirement(r, f"{where}.requires[{i}]", raw) for i, r in enumerate(reqs)),
-                    scopes=tuple(scopes), approved_by=approval[0], approved_on=approval[1], **fields)
+                    scopes=tuple(scopes), approved_by=by, approved_on=on, approved_fingerprint=signed,
+                    fingerprint=decision_fingerprint(d), **fields)
+
+
+def check_scope_pinned(decisions: dict[str, Decision]) -> None:
+    d = decisions.get(SCOPE_DECISION)
+    if d is None or not any(r.path == SCOPE_PATH and r.op == "sha256" for r in d.requires):
+        raise BoardError(f"decision {SCOPE_DECISION} must pin the evaluation scope with "
+                         f"{{ path = \"{SCOPE_PATH}\", sha256 = \"<digest>\" }} in its requires; "
+                         "freqplan.py --print-scope-digest prints the digest")
 
 
 def check_scoping(states: dict[str, State], aggressors: tuple[Aggressor, ...], decisions: dict[str, Decision],
@@ -646,6 +718,9 @@ def parse_band(d: dict, i: int) -> dict:
     return {"lo_hz": lo, "hi_hz": hi, "name": str(need(d, "name", where)), "safety": bool(need(d, "safety", where))}
 
 
+HEADROOM_MAX_DB = 40
+
+
 def parse_board(raw: dict) -> Board:
     an = need(raw, "analysis", "board")
     rej = need(raw, "rejection", "board")
@@ -666,14 +741,16 @@ def parse_board(raw: dict) -> Board:
     if len({d.id for d in decisions}) != len(decisions):
         raise BoardError("decision ids must be unique")
     decisions = {d.id: d for d in decisions}
+    check_scope_pinned(decisions)
     check_scoping(states, aggressors, decisions, mixers)
     image_rejection = parse_iv(need(rej, "image_rejection_db", "rejection"), "rejection.image_rejection_db")
     if image_rejection.lo < 0:
         raise BoardError("rejection.image_rejection_db: rejection must not be negative")
     span = tuple(float(x) for x in need(an, "span_hz", "analysis"))
     headroom = need(an, "coherent_headroom_db", "analysis")
-    if not (isinstance(headroom, (int, float)) and headroom >= 0):
-        raise BoardError("analysis.coherent_headroom_db must be a number >= 0")
+    if not (isinstance(headroom, (int, float)) and not isinstance(headroom, bool) and 0 <= headroom <= HEADROOM_MAX_DB):
+        raise BoardError(f"analysis.coherent_headroom_db must be a number from 0 to {HEADROOM_MAX_DB} dB, got "
+                         f"{headroom!r}; a run takes about 38 s at 40 dB and grows steeply past it (README)")
     return Board(
         raw=raw, span=span, inband=tuple(float(x) for x in need(an, "inband_hz", "analysis")),
         aggressors=aggressors, windows=parse_windows(raw),
@@ -1000,10 +1077,6 @@ def tx_findings(board: Board) -> list[TxFinding]:
 
 
 # ---------------------------------------------------------------- exceptions
-def canonical_hash(obj) -> str:
-    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
 def fingerprint(board: Board, f: Verdict | TxFinding) -> str:
     raw = board.raw
     if isinstance(f, TxFinding):
@@ -1228,14 +1301,16 @@ def pending(board: Board, findings: list[Finding]) -> list[str]:
     for d in board.decisions.values():
         if d.approved:
             continue
-        line = f"{d.id}: {d.statement}"
+        lapsed = (f"approval lapsed: content changed (signed by {d.approved_by} on {d.approved_on}). "
+                  if d.lapsed else "")
+        line = f"{d.id}: {lapsed}{d.statement}"
         if d.scopes:
             fs = scoped_by(d, findings)
             counts = ", ".join(f"{sum(f.status == s for f in fs)} {s}" for s in ("FAIL", "AT RISK", "PASS"))
             worst = sorted(fs, key=lambda f: f.margin.typ)[:TOP_CONTRIBUTORS]
             line += (f" Scopes {', '.join(d.scopes)} to states without receive: {len(fs)} findings ({counts}). "
                      f"Worst: {'; '.join(f'{f.target} typ margin {num(f.margin.typ)} dB' for f in worst)}.")
-        out.append(line)
+        out.append(f"{line} Content fingerprint {d.fingerprint}.")
     return out
 
 
@@ -1244,7 +1319,8 @@ def pending_section(board: Board, findings: list[Finding]) -> list[str]:
     if not lines:
         return []
     return ["### Pending approval (review, not blocking)", "",
-            "Nobody has approved these decisions yet (approved_by is empty). Agents never fill it in. They do not "
+            "Nobody has approved these decisions, or their content changed after approval. An approval holds only while "
+            "approved_fingerprint equals the content fingerprint shown here. Agents never fill these in. They do not "
             "block CI.", "", *[f"- {p}" for p in lines], ""]
 
 
@@ -1276,12 +1352,33 @@ def decision_section(board: Board) -> list[str]:
            "| ID | Decision | Why | Source | Requires | Scopes | Guard | Approved |", "|---|---|---|---|---|---|---|---|"]
     for d in board.decisions.values():
         reqs = "; ".join(f"`{r.path}` {r.op} `{r.value}`" for r in d.requires)
-        approved = f"{d.approved_by}, {d.approved_on}" if d.approved else "pending"
+        approved = (f"{d.approved_by}, {d.approved_on}" if d.approved else
+                    "approval lapsed: content changed" if d.lapsed else "pending")
         out.append(f"| {d.id} | {d.statement} | {d.why} | {d.source} | {reqs} | {', '.join(d.scopes)} | {d.guard} | "
                    f"{approved} |")
     out += ["", "| Operating state | Radio receives | Description | Reason | Decision |", "|---|---|---|---|---|"]
     out += [f"| {st.id} | {'yes' if st.receive else 'no'} | {st.description} | {st.reason} | {st.decision} |"
             for st in board.states.values()]
+    return out + [""]
+
+
+def scope_section(board: Board) -> list[str]:
+    """The evaluation scope decision D0 pins, drawn out so that a change to it shows in the diff of this file."""
+    view = scope_view(board.raw)
+    out = [f"## Evaluation scope (decision {SCOPE_DECISION})", "",
+           "These fields decide whether a product is judged at all. Editing them can remove a FAIL without changing "
+           f"any level, so decision {SCOPE_DECISION} pins their sha256 digest `{scope_digest(board.raw)}`. The board "
+           f"fails to parse until {SCOPE_DECISION} is updated in the same change.", "",
+           "| State | Radio receives | Decision | Enabled aggressors present |", "|---|---|---|---|"]
+    for sid, st in view["states"].items():
+        present = [n for n, a in view["aggressors"].items() if sid in a["states"] and a["enabled"]]
+        out.append(f"| {sid} | {'yes' if st['receive'] else 'no'} | {st['decision']} | {', '.join(present)} |")
+    disabled = [n for n, a in view["aggressors"].items() if not a["enabled"]]
+    scoped = "; ".join(f"{d}: {', '.join(names)}" for d, names in view["scopes"].items())
+    out += ["", f"Disabled aggressors: {', '.join(disabled) or 'none'}.",
+            f"Aggressors scoped to states without receive: {scoped or 'none'}.", "",
+            "| Mixer | Inputs |", "|---|---|"]
+    out += [f"| {mid} | {', '.join(names)} |" for mid, names in view["mixers"].items()]
     return out + [""]
 
 
@@ -1390,6 +1487,7 @@ def render_markdown(board: Board, findings: list[Finding], units: list[Verdict],
         "Generated by `freqplan.py` from `board.toml`. Do not edit by hand.",
         "",
         *decision_section(board),
+        *scope_section(board),
         *pending_section(board, findings),
         "## 1. What the layout needs, per aggressor",
         "",
@@ -1544,8 +1642,13 @@ def main(argv=None) -> int:
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--svg", type=Path)
     ap.add_argument("--check", action="store_true", help="exit 1 if any FAIL lacks a valid exception")
+    ap.add_argument("--print-scope-digest", action="store_true",
+                    help=f"print the evaluation scope digest that decision {SCOPE_DECISION} must require, and exit")
     args = ap.parse_args(argv)
     try:
+        if args.print_scope_digest:
+            print(scope_digest(load_toml(args.board)))
+            return 0
         board, findings, units, txs, problems = run(args.board, args.exceptions)
     except BoardError as e:
         print(f"board error: {e}", file=sys.stderr)

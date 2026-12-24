@@ -53,11 +53,28 @@ inputs = [
 ZERO = (0, 0, 0)
 
 
-def board(extra="", mutate=None):
+def repin(raw):
+    """Update D0's scope digest, as a designer does for a deliberate change, so a test studies the physics."""
+    scope = next(r for d in raw["decision"] if d["id"] == "D0" for r in d["requires"] if r["path"] == "evaluation_scope")
+    scope["sha256"] = fp.scope_digest(raw)
+
+
+def edited(extra="", mutate=None):
+    """The raw board after an edit, with D0 left as committed."""
     raw = tomllib.loads(BASE + extra)
     if mutate:
         mutate(raw)
+    return raw
+
+
+def board(extra="", mutate=None):
+    raw = edited(extra, mutate)
+    repin(raw)
     return fp.parse_board(raw)
+
+
+def repinned_text(text):
+    return text.replace(fp.scope_digest(tomllib.loads(BASE)), fp.scope_digest(tomllib.loads(text)))
 
 
 def drop_lna(raw):
@@ -114,6 +131,22 @@ def decision(raw, did):
 
 def aggressor(raw, name):
     return next(a for a in raw["aggressor"] if a["name"] == name)
+
+
+def approve(did, by="test approver", on="2026-12-24"):
+    """Sign a decision as an approver does: copy the content fingerprint that the pending list shows."""
+    def edit(raw):
+        shown = next(p for p in fp.pending(fp.parse_board(raw), []) if p.startswith(f"{did}:"))
+        signed = re.search(r"Content fingerprint ([0-9a-f]{64})\.$", shown).group(1)
+        decision(raw, did).update(approved_by=by, approved_on=on, approved_fingerprint=signed)
+    return edit
+
+
+def chain(*edits):
+    def edit(raw):
+        for e in edits:
+            e(raw)
+    return edit
 
 
 SEED_20TH = clock("seed", 437.4e6 / 20)
@@ -485,8 +518,10 @@ class Scoping(unittest.TestCase):
             board(extra, second_receive_state)
 
     def test_half_filled_approval_is_rejected(self):
-        with self.assertRaisesRegex(fp.BoardError, "approved_by and approved_on are set together"):
-            board(mutate=lambda raw: decision(raw, "D5").update(approved_by="Michael"))
+        for fields in ({"approved_by": "Michael"}, {"approved_by": "Michael", "approved_on": "2026-12-24"},
+                       {"approved_fingerprint": "0" * 64}):
+            with self.subTest(fields), self.assertRaisesRegex(fp.BoardError, "are set together or all left empty"):
+                board(mutate=lambda raw: decision(raw, "D5").update(fields))
 
     def test_unapproved_scoping_decision_is_pending_with_the_findings_it_scopes(self):
         b, findings, _ = committed()
@@ -497,10 +532,164 @@ class Scoping(unittest.TestCase):
         self.assertIn(f"Scopes buck_3v3_freerun to states without receive: {len(scoped)} findings", d5)
         self.assertEqual(problems(b), [], "pending approval does not block")
 
-        def approve(raw):
-            decision(raw, "D5").update(approved_by="test approver", approved_on="2026-12-24")
-        approved = board(mutate=approve)
+        approved = board(mutate=approve("D5"))
         self.assertFalse([p for p in fp.pending(approved, findings) if p.startswith("D5:")])
+
+
+USB_ON_CHANNEL = "sysclk*3-clk_usb*1[rp2354a]"
+
+
+def receive_state_split(raw):
+    raw["operating_state"].append({"id": "run2", "receive": True, "description": "test"})
+    for a in raw["aggressor"]:
+        a["states"] = ["run2"] if a["name"] == "clk_usb" else a.get("states", ["run", "boot"])
+
+
+def boot_scope_widened(raw):
+    aggressor(raw, "clk_usb")["states"] = ["boot"]
+    decision(raw, "D5")["scopes"].append("clk_usb")
+
+
+def new_state_new_decision(raw):
+    aggressor(raw, "clk_usb")["states"] = ["usbonly"]
+    raw["operating_state"].append({"id": "usbonly", "receive": False, "description": "test", "reason": "test",
+                                   "decision": "D9"})
+    raw["decision"].append({"id": "D9", "statement": "x", "why": "x", "source": "x", "guard": "x",
+                            "requires": [{"path": "channel", "length": 1}], "scopes": ["clk_usb"],
+                            "approved_by": "", "approved_on": "", "approved_fingerprint": ""})
+
+
+def mixer_input_dropped(raw):
+    rp = next(m for m in raw["mixer"] if m["id"] == "rp2354a")
+    rp["inputs"] = [i for i in rp["inputs"] if i["aggressor"] != "clk_usb"]
+
+
+class EvaluationScope(unittest.TestCase):
+    """Seeded FAIL: clk_usb at 12.6 MHz puts sysclk*3 - clk_usb*1, made in the RP2354A, on 437.400 MHz. Each route
+    below removed it from the verdicts in round 4 without touching a level."""
+    SEED = staticmethod(set_f0("clk_usb", 12.6e6))
+    ROUTES = {
+        "receive state split": receive_state_split,
+        "D5 scopes widened": boot_scope_widened,
+        "new state and decision": new_state_new_decision,
+        "disabled": lambda raw: aggressor(raw, "clk_usb").update(enabled=False),
+        "mixer input dropped": mixer_input_dropped,
+    }
+
+    def receive_findings(self, b):
+        return [f for f in findings_for(b, USB_ON_CHANNEL).values() if f.receive]
+
+    def test_seeded_product_fails_on_channel(self):
+        self.assertEqual({f.status for f in self.receive_findings(board(mutate=self.SEED))}, {"FAIL"})
+
+    def test_each_silencing_route_fails_parse_until_d0_changes(self):
+        for name, route in self.ROUTES.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(fp.BoardError, "decision D0.requires\\[0\\]: evaluation_scope hashes to "
+                                            "[0-9a-f]{64}, the decision requires sha256"):
+                    fp.parse_board(edited(mutate=chain(self.SEED, route)))
+                self.assertEqual(self.receive_findings(board(mutate=chain(self.SEED, route))), [],
+                                 "with D0 updated the route does silence the product, so D0 is what stops it")
+
+    def test_d0_approval_lapses_when_the_scope_changes(self):
+        signed = board(mutate=approve("D0"))
+        self.assertTrue(signed.decisions["D0"].approved)
+        moved = board(mutate=chain(approve("D0"), receive_state_split))
+        self.assertTrue(moved.decisions["D0"].lapsed)
+        self.assertTrue(next(p for p in fp.pending(moved, []) if p.startswith("D0:"))
+                        .startswith("D0: approval lapsed: content changed (signed by test approver on 2026-12-24)."))
+
+    def test_scope_table_draws_the_surface(self):
+        committed_md = "\n".join(fp.scope_section(committed()[0]))
+        self.assertIn("| boot | no | D5 | ", committed_md)
+        self.assertIn("Disabled aggressors: none.", committed_md)
+        self.assertIn("Aggressors scoped to states without receive: D5: buck_3v3_freerun.", committed_md)
+        self.assertRegex(committed_md, "\\| rp2354a \\| [^|]*clk_usb")
+        split = "\n".join(fp.scope_section(board(mutate=receive_state_split)))
+        self.assertIn("| run2 | yes |  | clk_usb |", split)
+        dropped = "\n".join(fp.scope_section(board(mutate=chain(
+            mixer_input_dropped, lambda raw: aggressor(raw, "vco_usb").update(enabled=False)))))
+        self.assertIn("Disabled aggressors: vco_usb.", dropped)
+        self.assertNotRegex(dropped, "\\| rp2354a \\| [^|]*clk_usb")
+
+    def test_default_states_written_out_keep_the_digest(self):
+        raw = edited()
+        before = fp.scope_digest(raw)
+        for a in raw["aggressor"]:
+            a.setdefault("states", ["run", "boot"])
+            a.setdefault("enabled", True)
+        self.assertEqual(fp.scope_digest(raw), before)
+
+    def test_board_without_d0_pinning_the_scope_fails_parse(self):
+        def drop_d0(raw):
+            raw["decision"] = [d for d in raw["decision"] if d["id"] != "D0"]
+
+        def weaker_pin(raw):
+            decision(raw, "D0")["requires"] = [{"path": "operating_state[run].receive", "equals": True}]
+        for edit in (drop_d0, weaker_pin):
+            with self.subTest(edit.__name__), self.assertRaisesRegex(fp.BoardError, "decision D0 must pin the evaluation scope"):
+                fp.parse_board(edited(mutate=edit))
+
+    def test_print_scope_digest_prints_what_d0_requires_even_when_it_differs(self):
+        want = decision(edited(), "D0")["requires"][0]["sha256"]
+        got = subprocess.run([sys.executable, str(SCRIPT), "--print-scope-digest"], capture_output=True, text=True)
+        self.assertEqual(got.stdout.strip(), want)
+        text = BASE.replace('part = "RP2354A clk_usb"\nenabled = true', 'part = "RP2354A clk_usb"\nenabled = false')
+        self.assertNotEqual(text, BASE)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "board.toml"
+            path.write_text(text)
+            got = subprocess.run([sys.executable, str(SCRIPT), "--board", str(path), "--print-scope-digest"],
+                                 capture_output=True, text=True)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(got.stdout.strip(), fp.scope_digest(tomllib.loads(text)))
+        self.assertNotEqual(got.stdout.strip(), want)
+
+    def test_enabled_must_be_true_or_false(self):
+        with self.assertRaisesRegex(fp.BoardError, "enabled must be true or false"):
+            board(mutate=lambda raw: aggressor(raw, "clk_usb").update(enabled="false"))
+
+
+class Approval(unittest.TestCase):
+    def test_approval_holds_while_the_content_is_unchanged(self):
+        b = board(mutate=approve("D5"))
+        self.assertTrue(b.decisions["D5"].approved)
+        self.assertFalse([p for p in fp.pending(b, []) if p.startswith("D5:")])
+        self.assertIn("| test approver, 2026-12-24 |", "\n".join(fp.decision_section(b)))
+
+    def test_approval_lapses_when_statement_why_or_requires_change(self):
+        edits = {
+            "statement": lambda raw: decision(raw, "D5").update(statement="The SX1268 may receive at any time."),
+            "why": lambda raw: decision(raw, "D5").update(why="edited"),
+            "requires": lambda raw: decision(raw, "D5")["requires"].pop(),
+        }
+        for name, edit in edits.items():
+            with self.subTest(name):
+                b = board(mutate=chain(approve("D5"), edit))
+                self.assertFalse(b.decisions["D5"].approved)
+                d5 = next(p for p in fp.pending(b, []) if p.startswith("D5:"))
+                self.assertTrue(d5.startswith("D5: approval lapsed: content changed"), d5)
+                self.assertIn("| approval lapsed: content changed |", "\n".join(fp.decision_section(b)))
+
+    def test_fingerprint_covers_scopes(self):
+        d5 = decision(edited(), "D5")
+        self.assertNotEqual(fp.decision_fingerprint(d5), fp.decision_fingerprint(dict(d5, scopes=[])))
+
+    def test_fingerprint_must_be_a_sha256_digest(self):
+        with self.assertRaisesRegex(fp.BoardError, "approved_fingerprint must be a sha256 hex digest"):
+            board(mutate=lambda raw: decision(raw, "D5").update(approved_by="x", approved_on="2026-12-24",
+                                                                 approved_fingerprint="yes"))
+
+
+class Headroom(unittest.TestCase):
+    def test_coherent_headroom_is_bounded_to_0_to_40_db(self):
+        for value in (-1, 40.5, 200, True):
+            with self.subTest(value), self.assertRaisesRegex(fp.BoardError, "from 0 to 40 dB"):
+                board(mutate=lambda raw: raw["analysis"].update(coherent_headroom_db=value))
+        for value in (0, 40):
+            with self.subTest(value):
+                self.assertEqual(board(mutate=lambda raw: raw["analysis"].update(coherent_headroom_db=value))
+                                 .coherent_headroom, value)
 
 
 class Requirements(unittest.TestCase):
@@ -609,6 +798,7 @@ class BoardOutputs(unittest.TestCase):
         disabled = int(re.search(r"(\d+) disabled", head).group(1))
         self.assertEqual(sum(counts) + disabled, len(self.board.aggressors), head)
         self.assertIn("⚪ 1 scoped to states without receive", head)
+        self.assertIn("\n".join(fp.scope_section(self.board)), md, "results.md draws the evaluation scope")
 
     def test_check_lists_pending_approvals_and_passes(self):
         result = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True)
@@ -620,7 +810,7 @@ class BoardOutputs(unittest.TestCase):
         for edit, why in ((lambda raw: raw.pop("mixer"), "board: missing 'mixer'"),
                           (lambda raw: raw.update(mixer=[]), "declare at least one \\[\\[mixer\\]\\]")):
             with self.subTest(why), self.assertRaisesRegex(fp.BoardError, why):
-                board(mutate=edit)
+                fp.parse_board(edited(mutate=edit))
 
 
 class TxHarmonics(unittest.TestCase):
@@ -705,7 +895,7 @@ class CheckExitCode(unittest.TestCase):
 
     def test_check_exits_1_on_a_seeded_fail_and_on_a_line_that_fails_only_combined(self):
         seed = clock("seed", 437.42e6 / 20)
-        result = self.run_check(BASE + seed + CoincidentLines.twins(3, iso=(105, 112.44, 140)))
+        result = self.run_check(repinned_text(BASE + seed + CoincidentLines.twins(3, iso=(105, 112.44, 140))))
         self.assertEqual(result.returncode, 1, result.stdout[-2000:] + result.stderr)
         self.assertIn(f"FP-RX seed*20@{CH}: FAIL with no exception", result.stdout, "20 kHz off the twins' line")
         self.assertIn(f"FP-RX line@437400000Hz@{CH}: FAIL with no exception", result.stdout)
@@ -713,7 +903,7 @@ class CheckExitCode(unittest.TestCase):
     def test_check_accepts_exceptions_file(self):
         excs = exceptions_for(*seeded())
         text = "".join('[[exception]]\n' + "".join(f'{k} = "{v}"\n' for k, v in e.items()) for e in excs)
-        result = self.run_check(BASE + SEED_20TH, text)
+        result = self.run_check(repinned_text(BASE + SEED_20TH), text)
         self.assertEqual(result.returncode, 0, result.stdout[-2000:])
 
 

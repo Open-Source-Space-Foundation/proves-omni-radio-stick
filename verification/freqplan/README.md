@@ -26,7 +26,7 @@ Four numbers decide how loud a product is at the LNA input:
 
 The declared mixers are the RP2354A (core, clocks and I/O), the SX1268 (SPI and XTA pins), the W5500 die, and the LNA. Every line aggressor reaches the LNA at its own isolation budget, so every pair meets there at least. A product's id names the element that made it, for example `sysclk*3-xtal_mcu*1[rp2354a]`.
 
-The search floor is `analysis.coherent_headroom_db` (10 dB) below the lowest receive threshold, at the LNA input in the worst corner. A product below the threshold passes alone, but hundreds of them on one coincident line add, so the search goes deeper than the threshold. Weaker products are not listed. This is a cut, and it is measured: on the 438.000 MHz line the worst-corner margin is -35.2 dB with no headroom, -36.6 dB at 10 dB, and -40.0 dB at 40 dB. The typical margin, which decides FAIL, stays at 18.3 dB throughout. A deeper search costs run time (about 2 s at 10 dB, 4 s at 20 dB, 38 s at 40 dB).
+The search floor is `analysis.coherent_headroom_db` (10 dB) below the lowest receive threshold, at the LNA input in the worst corner. A product below the threshold passes alone, but hundreds of them on one coincident line add, so the search goes deeper than the threshold. Weaker products are not listed. This is a cut, and it is measured: on the 438.000 MHz line the worst-corner margin is -35.2 dB with no headroom, -36.6 dB at 10 dB, and -40.0 dB at 40 dB. The typical margin, which decides FAIL, stays at 18.3 dB throughout. A deeper search costs run time (about 2 s at 10 dB, 4 s at 20 dB, 38 s at 40 dB). The board fails to parse outside 0 to 40 dB.
 
 ## Coincident lines
 
@@ -40,9 +40,15 @@ Each verdict has one target id. A line with two or more products is `line@<typic
 
 Each entry in `requires` is a path into `board.toml` and one test, for example `{ path = "aggressor[spi_sx].f0_hz.nominal", equals = 15e6 }`. A path is `key` or `key[name]` segments joined by dots. `[name]` picks the one list entry whose `name`, `id` or `aggressor` matches. The tests are `equals`, `contains` (text) and `length` (list). The board fails to parse when a path is malformed, does not resolve, or holds a different value. To change a required value, change the decision with it. `f_allowed_hz` on an aggressor also rejects a frequency outside the part's limits.
 
-An `[[operating_state]]` says whether the radio receives. An aggressor can list the states it exists in. A product exists in the states its aggressors share. A finding in a state without receive is reported, marked with its state, and does not block CI. Such a state needs a `reason` and names the `decision` that makes it true. That decision lists in `scopes` every aggressor allowed to live only in states without receive. Any other aggressor placed only there fails to parse, so a state cannot be used to silence a finding. Today only the free-running buck (`boot`) is scoped, by decision D5.
+An `[[operating_state]]` says whether the radio receives. An aggressor can list the states it exists in. A product exists in the states its aggressors share. A finding in a state without receive is reported, marked with its state, and does not block CI. Such a state needs a `reason` and names the `decision` that makes it true. That decision lists in `scopes` every aggressor allowed to live only in states without receive. Any other aggressor placed only there fails to parse. Today only the free-running buck (`boot`) is scoped, by decision D5.
 
-`approved_by` and `approved_on` record who signed a decision. Only the approver fills them in, never an agent (#25). An unapproved decision does not block CI. `--check` and `results.md` list it under "Pending approval", and a scoping decision shows the findings it keeps from blocking.
+## Evaluation scope (decision D0)
+
+Some fields decide whether a product is judged at all: the operating states and whether each receives, the states each aggressor lives in and whether it is enabled, the inputs of each mixer, and each decision's `scopes`. Editing them can remove a FAIL without changing any level. Splitting the receive state, disabling an aggressor or dropping a mixer input all do. Decision D0 pins the sha256 digest of exactly these fields (`{ path = "evaluation_scope", sha256 = "..." }`), and the board fails to parse without it. The guarantee is this: an edit cannot silence a finding through these fields without changing D0 in the same change. It does not judge whether the edit is right. The reviewer does, and `results.md` draws the scope out as tables under "Evaluation scope", so the change shows in the diff. For a deliberate change, run `freqplan.py --print-scope-digest` and put the printed digest in D0. Levels, budgets and the analysis span are not in the scope. The decisions that set them guard them with `requires`.
+
+## Approval
+
+`approved_by`, `approved_on` and `approved_fingerprint` record who signed a decision and what they signed. Only the approver fills them in, never an agent (#25). The fingerprint is a hash of the decision's statement, why, requires and scopes. `--check` and `results.md` show it as "Content fingerprint" for each pending decision, and the approver copies it. When that content changes later, the fingerprint no longer matches. The decision then counts as pending again and is marked "approval lapsed: content changed". An unapproved decision does not block CI. `--check` and `results.md` list it under "Pending approval", and a scoping decision shows the findings it keeps from blocking.
 
 ## Run it
 
@@ -51,6 +57,7 @@ Python 3.11 or later, standard library only.
     python3 verification/freqplan/freqplan.py                 # markdown report to stdout
     python3 verification/freqplan/freqplan.py --json          # every finding, machine-readable
     python3 verification/freqplan/freqplan.py --check         # exit 1 if a FAIL has no valid exception
+    python3 verification/freqplan/freqplan.py --print-scope-digest   # the digest D0 must require
     python3 verification/freqplan/freqplan.py --svg verification/freqplan/spectrum.svg > verification/freqplan/results.md
     python3 -m unittest discover -s verification/freqplan -v
 
