@@ -604,6 +604,11 @@ class EvaluationScope(unittest.TestCase):
         before = fp.scope_digest(raw)
         aggressor(raw, "clk_usb").update(kind="broadband")
         self.assertNotEqual(fp.scope_digest(raw), before, "an aggressor's kind is part of the pinned scope")
+        raw = edited()
+        raw["mixer"][0]["law"] = "intercept" if raw["mixer"][0]["law"] != "intercept" else "switching"
+        self.assertNotEqual(fp.scope_digest(raw), before, "a mixer's law is part of the pinned scope")
+        raw = edited(mutate=lambda r: r["mode"][0].update(bw_hz=r["mode"][0]["bw_hz"] * 40))
+        self.assertNotEqual(fp.scope_digest(raw), before, "a mode's bandwidth is part of the pinned scope")
 
     def test_d0_approval_lapses_when_the_scope_changes(self):
         signed = board(mutate=approve("D0"))
@@ -706,6 +711,22 @@ class Headroom(unittest.TestCase):
                                  .coherent_headroom, value)
 
 
+class ReceiverSigns(unittest.TestCase):
+    def test_negative_tolerances_and_bandwidths_are_refused(self):
+        def iv(v):
+            return {"iv": [v, v, v], "src": "EST: test", "measure": "none"}
+        edits = {
+            "tcxo_ppm": lambda raw: raw["receiver"].update(tcxo_ppm=iv(-2000)),
+            "doppler_hz": lambda raw: raw["receiver"].update(doppler_hz=iv(-8e5)),
+            "protection_db": lambda raw: raw["receiver"].update(protection_db=iv(-20)),
+        }
+        for name, edit in edits.items():
+            with self.subTest(name), self.assertRaisesRegex(fp.BoardError, f"receiver.{name} must be >= 0"):
+                board(mutate=edit)
+        with self.assertRaisesRegex(fp.BoardError, "bw_hz must be a positive number"):
+            board(mutate=lambda raw: raw["mode"][0].update(bw_hz=float("nan")))
+
+
 class Requirements(unittest.TestCase):
     CASES = {
         "D1": lambda raw: aggressor(raw, "spi_sx")["f0_hz"].update(nominal=9.375e6),
@@ -787,6 +808,18 @@ class CoincidentLines(unittest.TestCase):
         self.assertAlmostEqual(line.margin.typ, -2.77, delta=0.01)
         self.assertEqual(line.status, "FAIL")
         self.assertIn(f"FP-RX line@437400000Hz@{CH}: FAIL with no exception", "\n".join(fp.check(b, [], own, [])))
+
+    def test_a_sub_ppm_nudge_does_not_split_a_failing_line(self):
+        iso = (105, 112.44, 140)
+        nudged = "".join(clock(f"twin{i}", 437.4e6 / 20 + 0.1 * i, ppm=30, amplitude=(1, 2, 3.3), iso=iso)
+                         for i in range(3))
+        b = board(nudged)
+        own = findings_of(b, fp.own_products(b))
+        blocking = "\n".join(fp.check(b, [], own, []))
+        self.assertIn("FAIL with no exception", blocking, "twins 2 and 4 Hz apart at the product, inside +-13 kHz")
+        line = self.lines(b)[f"line@437400000Hz@{CH}"]
+        self.assertEqual({f.product.id for f in line.members}, {"twin0*20", "twin1*20", "twin2*20"})
+        self.assertEqual(line.status, "FAIL")
 
     def test_unpinned_products_stand_alone(self):
         b = board(clock("comb_a", (1.0e6, 1.5e6, 2.0e6))

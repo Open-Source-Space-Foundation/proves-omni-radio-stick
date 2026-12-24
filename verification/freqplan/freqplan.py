@@ -538,7 +538,8 @@ def scope_view(raw: dict) -> dict:
         "aggressors": {str(a.get("name")): {"states": sorted(a.get("states") or every_state),
                                             "enabled": a.get("enabled", True), "kind": a.get("kind")}
                        for a in aggressors},
-        "modes": sorted(str(m.get("id")) for m in raw.get("mode", [])),
+        "modes": {str(m.get("id")): m.get("bw_hz") for m in raw.get("mode", [])},
+        "mixer_laws": {str(m.get("id")): m.get("law") for m in need(raw, "mixer", "board")},
         "span_hz": raw.get("analysis", {}).get("span_hz"),
         "mixers": {str(m.get("id")): inputs(m) for m in need(raw, "mixer", "board")},
         "scopes": {str(d.get("id")): sorted(d["scopes"]) for d in raw.get("decision", []) if d.get("scopes")},
@@ -696,6 +697,9 @@ def parse_windows(raw: dict) -> tuple[Window, ...]:
     protection = parse_iv(need(rx, "protection_db", "receiver"), "receiver.protection_db")
     doppler = parse_iv(need(rx, "doppler_hz", "receiver"), "receiver.doppler_hz")
     ppm = parse_iv(need(rx, "tcxo_ppm", "receiver"), "receiver.tcxo_ppm")
+    for name, iv in (("doppler_hz", doppler), ("tcxo_ppm", ppm), ("protection_db", protection)):
+        if not iv.lo >= 0:
+            raise BoardError(f"receiver.{name} must be >= 0, got lo = {iv.lo}")
     windows = []
     for ch in need(raw, "channel", "board"):
         f = float(need(ch, "freq_hz", f"channel {ch.get('id')}"))
@@ -703,6 +707,8 @@ def parse_windows(raw: dict) -> tuple[Window, ...]:
         for mode in need(raw, "mode", "board"):
             where = f"mode {mode.get('id')}"
             bw = float(need(mode, "bw_hz", where))
+            if not (math.isfinite(bw) and bw > 0):
+                raise BoardError(f"{where}.bw_hz must be a positive number, got {bw}")
             windows.append(Window(
                 id=f"{ch['id']}/{mode['id']}", channel=ch["id"], mode=mode["id"],
                 center=Iv(f - swing, f, f + swing), half_width=bw / 2 + swing, bw=bw,
@@ -1027,7 +1033,7 @@ def coincident(members: list[Finding]) -> Coincident:
     margin = Iv(thr.lo - power_sum((p.hi for p in levels), coherent=True),
                 thr.typ - power_sum((p.typ for p in levels), coherent=False),
                 thr.hi - power_sum((p.lo for p in levels), coherent=False))
-    freq = Iv(min(f.product.freq.lo for f in members), members[0].product.freq.typ,
+    freq = Iv(min(f.product.freq.lo for f in members), min(f.product.freq.typ for f in members),
               max(f.product.freq.hi for f in members))
     return Coincident(members[0].window, freq, tuple(members), margin, status_of(margin))
 
@@ -1035,10 +1041,15 @@ def coincident(members: list[Finding]) -> Coincident:
 COINCIDENT_HZ = 1.0
 
 
+def same_line(anchor: Iv, f: Iv) -> bool:
+    return f.typ - anchor.typ <= COINCIDENT_HZ or anchor.lo <= f.typ <= anchor.hi or f.lo <= anchor.typ <= f.hi
+
+
 def verdicts(findings: list[Finding]) -> list[Verdict]:
-    """The units that get a status. Pinned receive products in one window whose typical frequencies agree to
-    COINCIDENT_HZ sit on one line and are judged together (their intervals hold their typicals, so they overlap).
-    Every other finding stands alone: an unpinned product has no fixed phase to anything."""
+    """The units that get a status. A pinned receive product joins the line of the lowest-typical product in its
+    window when either one's tolerance interval holds the other's typical (or the typicals agree to COINCIDENT_HZ),
+    so a sub-ppm nudge to a nominal cannot split a line, and distinct lattice lines do not chain through one
+    wide-tolerance member. Every other finding stands alone: an unpinned product has no fixed phase to anything."""
     pools: dict[str, list[Finding]] = {}
     out: list[Verdict] = []
     for f in findings:
@@ -1050,7 +1061,7 @@ def verdicts(findings: list[Finding]) -> list[Verdict]:
         pool.sort(key=lambda f: f.product.freq.typ)
         group = [pool[0]]
         for f in pool[1:] + [None]:
-            if f is not None and f.product.freq.typ - group[0].product.freq.typ <= COINCIDENT_HZ:
+            if f is not None and same_line(group[0].product.freq, f.product.freq):
                 group.append(f)
                 continue
             out.append(group[0] if len(group) == 1 else coincident(group))
