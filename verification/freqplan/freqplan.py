@@ -536,7 +536,10 @@ def scope_view(raw: dict) -> dict:
     return {
         "states": {str(s.get("id")): {"receive": s.get("receive"), "decision": s.get("decision", "")} for s in states},
         "aggressors": {str(a.get("name")): {"states": sorted(a.get("states") or every_state),
-                                            "enabled": a.get("enabled", True)} for a in aggressors},
+                                            "enabled": a.get("enabled", True), "kind": a.get("kind")}
+                       for a in aggressors},
+        "modes": sorted(str(m.get("id")) for m in raw.get("mode", [])),
+        "span_hz": raw.get("analysis", {}).get("span_hz"),
         "mixers": {str(m.get("id")): inputs(m) for m in need(raw, "mixer", "board")},
         "scopes": {str(d.get("id")): sorted(d["scopes"]) for d in raw.get("decision", []) if d.get("scopes")},
     }

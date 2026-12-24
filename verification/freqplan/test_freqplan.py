@@ -591,6 +591,20 @@ class EvaluationScope(unittest.TestCase):
                 self.assertEqual(self.receive_findings(board(mutate=chain(self.SEED, route))), [],
                                  "with D0 updated the route does silence the product, so D0 is what stops it")
 
+    def test_mode_span_and_kind_are_in_the_pinned_scope(self):
+        edits = {
+            "mode deleted": lambda raw: raw.update(mode=raw["mode"][:1]),
+            "span narrowed": lambda raw: raw["analysis"].update(span_hz=[436e6, 437e6]),
+        }
+        for name, edit in edits.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(fp.BoardError, "decision D0.requires\\[0\\]: evaluation_scope hashes to "):
+                    fp.parse_board(edited(mutate=edit))
+        raw = edited()
+        before = fp.scope_digest(raw)
+        aggressor(raw, "clk_usb").update(kind="broadband")
+        self.assertNotEqual(fp.scope_digest(raw), before, "an aggressor's kind is part of the pinned scope")
+
     def test_d0_approval_lapses_when_the_scope_changes(self):
         signed = board(mutate=approve("D0"))
         self.assertTrue(signed.decisions["D0"].approved)

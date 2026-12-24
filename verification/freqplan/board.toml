@@ -119,11 +119,11 @@ decision = "D5"
 # statement, why, requires or scopes change, the fingerprint no longer matches and the approval lapses.
 [[decision]]
 id = "D0"
-statement = "The evaluation scope is fixed: the operating states and whether each receives, the states each aggressor lives in and whether it is enabled, the inputs of each mixer, and the aggressors each decision scopes. results.md draws it out under Evaluation scope."
+statement = "The evaluation scope is fixed: the operating states and whether each receives, the states each aggressor lives in and whether it is enabled, the kind of each aggressor, the inputs of each mixer, the LoRa modes, the analysis span, and the aggressors each decision scopes. results.md draws it out under Evaluation scope."
 why = "These fields decide whether a product is judged at all. Splitting the receive state, moving an aggressor into a state without receive, disabling it, dropping a mixer input or widening a decision's scopes each remove a FAIL without changing a level. Pinning their digest makes any such edit fail to parse until this decision changes in the same commit, where a reviewer sees it and its approval lapses."
 source = "Round 4 review: four edits to board.toml silenced a seeded on-channel FAIL (clk_usb at 12.6 MHz, sysclk*3 - clk_usb*1 in the RP2354A on 437.400 MHz)"
 requires = [
-  { path = "evaluation_scope", sha256 = "d839ea0dc2fa71b9f6834343156b3e812886a86f4ad034c6f749e174af79d20e" },
+  { path = "evaluation_scope", sha256 = "7d9697a0ca2eb1c0b746c4355f01085ec4375886b1139e38b8722467d80e79b2" },
 ]
 guard = "The board fails to parse when the digest differs. freqplan.py --print-scope-digest prints the new digest for a deliberate change."
 approved_by = ""
