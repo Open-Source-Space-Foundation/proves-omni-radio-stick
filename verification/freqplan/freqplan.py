@@ -16,6 +16,7 @@ Standard library only, Python >= 3.11.
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import math
@@ -24,6 +25,7 @@ import sys
 import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -53,14 +55,19 @@ class Table:
     src: str
     measure: str = ""
 
+    @cached_property
+    def xs(self) -> list[float]:
+        return [p[0] for p in self.points]
+
     def at(self, x: float, col: str) -> float:
         c, pts = COL[col], self.points
-        if x <= pts[0][0]:
+        i = bisect.bisect_left(self.xs, x)
+        if i == 0:
             return pts[0][c]
-        for p0, p1 in zip(pts, pts[1:]):
-            if x <= p1[0]:
-                return p0[c] + (p1[c] - p0[c]) * (x - p0[0]) / (p1[0] - p0[0])
-        return pts[-1][c]
+        if i == len(pts):
+            return pts[-1][c]
+        p0, p1 = pts[i - 1], pts[i]
+        return p0[c] + (p1[c] - p0[c]) * (x - p0[0]) / (p1[0] - p0[0])
 
     def extreme(self, lo: float, hi: float, col: str, fn) -> float:
         xs = [lo, hi] + [p[0] for p in self.points if lo < p[0] < hi]
@@ -701,14 +708,13 @@ def mixer_products(x: Mixer, board: Board) -> list[Product]:
     return out
 
 
+def own_products(board: Board) -> list[Product]:
+    """Each enabled aggressor's own harmonics or in-window power, before any mixing."""
+    return [p for a in board.aggressors if a.enabled for p in PRODUCT_GENERATORS[type(a)](a, board)]
+
+
 def products(board: Board) -> list[Product]:
-    out = []
-    for a in board.aggressors:
-        if a.enabled:
-            out += PRODUCT_GENERATORS[type(a)](a, board)
-    for x in board.mixers:
-        out += mixer_products(x, board)
-    return out
+    return own_products(board) + [p for x in board.mixers for p in mixer_products(x, board)]
 
 
 def distance(f: Iv, c: Iv, pinned: bool) -> Iv:
@@ -740,10 +746,15 @@ def status_of(margin: Iv) -> str:
     return "PASS" if margin.lo >= 0 else "AT RISK" if margin.typ >= 0 else "FAIL"
 
 
-def finding(p: Product, w: Window, board: Board) -> Finding:
+def finding(p: Product, w: Window, board: Board, memo: dict | None = None) -> Finding:
+    """memo caches rejection by frequency interval and window: thousands of coincident products share one."""
     bw_db = 10 * math.log10(w.bw) if p.psd else 0.0
     level = Iv(p.level.lo + bw_db, p.level.typ + bw_db, p.level.hi + bw_db)
-    offset, rej = rejection(p.freq, p.pinned, w, board)
+    key = (p.freq.lo, p.freq.typ, p.freq.hi, p.pinned, w.id)
+    memo = {} if memo is None else memo
+    if key not in memo:
+        memo[key] = rejection(p.freq, p.pinned, w, board)
+    offset, rej = memo[key]
     iso, thr = p.isolation, w.threshold
     margin = Iv(thr.lo - (level.hi - iso.lo - rej.lo), thr.typ - (level.typ - iso.typ - rej.typ),
                 thr.hi - (level.lo - iso.hi - rej.hi))
@@ -753,7 +764,8 @@ def finding(p: Product, w: Window, board: Board) -> Finding:
 
 
 def rx_findings(board: Board) -> list[Finding]:
-    return [finding(p, w, board) for p in products(board) for w in board.windows]
+    memo: dict = {}
+    return [finding(p, w, board, memo) for p in products(board) for w in board.windows]
 
 
 def bands_at(f: Iv, board: Board) -> tuple[dict, ...]:

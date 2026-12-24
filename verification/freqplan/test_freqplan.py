@@ -1,3 +1,4 @@
+import re
 import subprocess
 import sys
 import tempfile
@@ -64,7 +65,11 @@ def drop_lna(raw):
 
 
 def findings_for(b, product_id):
-    return {w.id: fp.finding(p, w, b) for p in fp.products(b) if p.id == product_id for w in b.windows}
+    """Findings of one product per window. Only the element named in the id is searched, which keeps tests fast."""
+    made_in = re.fullmatch(r".*\[(\w+)\]", product_id)
+    pool = (fp.mixer_products(next(x for x in b.mixers if x.id == made_in.group(1)), b) if made_in
+            else fp.own_products(b))
+    return {w.id: fp.finding(p, w, b) for p in pool if p.id == product_id for w in b.windows}
 
 
 def problems(b, exceptions=()):
