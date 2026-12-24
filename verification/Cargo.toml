@@ -1,0 +1,13 @@
+[package]
+name = "omni-verification"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+psm-core = { git = "https://github.com/Open-Source-Space-Foundation/proves-system-model", branch = "claude/rust-core-skeleton" }
+psm-rf = { git = "https://github.com/Open-Source-Space-Foundation/proves-system-model", branch = "claude/rust-core-skeleton" }
+
+# The corner sweeps and Monte Carlo are slow unoptimised.
+[profile.dev]
+opt-level = 2
