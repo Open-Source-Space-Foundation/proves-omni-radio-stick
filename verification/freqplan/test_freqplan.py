@@ -1,3 +1,4 @@
+import functools
 import re
 import subprocess
 import sys
@@ -14,7 +15,7 @@ BASE = (HERE / "board.toml").read_text()
 SCRIPT = HERE / "freqplan.py"
 
 
-def clock(name, f0, ppm=30, iso=(60, 70, 85), amplitude=(3.3, 3.3, 3.3), rise=1e-9, max_harmonic=40, states=None):
+def clock(name, f0, ppm=30, iso=(60, 70, 85), amplitude=(3.3, 3.3, 3.3), rise=1e-9, states=None):
     f0_hz = (f"{{ iv = [{f0[0]!r}, {f0[1]!r}, {f0[2]!r}], src = \"EST: test clock\" }}" if isinstance(f0, tuple)
              else f"{{ nominal = {f0!r}, ppm = {ppm!r}, src = \"EST: test clock\" }}")
     states_line = f"states = [{', '.join(f'{s!r}' for s in states)}]\n" if states else ""
@@ -27,7 +28,6 @@ enabled = true
 amplitude_v = {{ iv = [{amplitude[0]}, {amplitude[1]}, {amplitude[2]}], src = "EST: test" }}
 duty = 0.5
 rise_s = {{ iv = [{rise}, {rise}, {rise}], src = "EST: test" }}
-max_harmonic = {max_harmonic}
 isolation_db = {{ iv = [{iso[0]}, {iso[1]}, {iso[2]}], src = "EST: test" }}
 measure = "test"
 """
@@ -72,8 +72,21 @@ def findings_for(b, product_id):
     return {w.id: fp.finding(p, w, b) for p in pool if p.id == product_id for w in b.windows}
 
 
+def findings_of(b, pool):
+    """Findings of a chosen pool of products, for tests that need only some of the board's products."""
+    return [fp.finding(p, w, b) for p in pool for w in b.windows]
+
+
 def problems(b, exceptions=()):
-    return fp.check(b, list(exceptions), fp.rx_findings(b) + fp.tx_findings(b))
+    return fp.check(b, list(exceptions), fp.rx_findings(b), fp.tx_findings(b))
+
+
+@functools.cache
+def committed():
+    """The committed board, evaluated once for every test that reads it unchanged."""
+    b = board()
+    findings = fp.rx_findings(b)
+    return b, findings, fp.verdicts(findings)
 
 
 def set_f0(name, nominal):
@@ -81,6 +94,25 @@ def set_f0(name, nominal):
         a = next(a for a in raw["aggressor"] if a["name"] == name)
         a["f0_hz"] = {"nominal": nominal, "ppm": 30, "src": "EST: test", "measure": "test"}
     return edit
+
+
+def redecide(name, nominal):
+    """Move an aggressor's frequency and the decision that requires it, so the physics is what gets tested."""
+    def edit(raw):
+        set_f0(name, nominal)(raw)
+        for d in raw["decision"]:
+            for r in d["requires"]:
+                if r["path"] == f"aggressor[{name}].f0_hz.nominal":
+                    r["equals"] = nominal
+    return edit
+
+
+def decision(raw, did):
+    return next(d for d in raw["decision"] if d["id"] == did)
+
+
+def aggressor(raw, name):
+    return next(a for a in raw["aggressor"] if a["name"] == name)
 
 
 SEED_20TH = clock("seed", 437.4e6 / 20)
@@ -91,13 +123,12 @@ CH500 = "437.400/SF7-BW500"
 class CommittedBoard(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.board = board()
-        cls.findings = fp.rx_findings(cls.board)
+        cls.board, cls.findings, cls.units = committed()
         cls.by_target = {f.target: f for f in cls.findings}
 
     def test_committed_board_passes_check_with_no_exceptions(self):
-        self.assertEqual(fp.check(self.board, [], self.findings + fp.tx_findings(self.board)), [])
-        self.assertEqual([f.target for f in self.findings if f.receive and f.status == "FAIL"], [])
+        self.assertEqual(fp.check(self.board, [], self.findings, fp.tx_findings(self.board)), [])
+        self.assertEqual([u.target for u in self.units if u.receive and u.status == "FAIL"], [])
 
     def test_only_437_400_is_a_receive_channel(self):
         self.assertEqual({w.channel for w in self.board.windows}, {"437.400"})
@@ -170,11 +201,20 @@ class BoardBoundary(unittest.TestCase):
         with self.assertRaisesRegex(fp.BoardError, "needs a reason"):
             board(mutate=bad)
 
-    def test_decision_fixing_a_missing_field_is_rejected(self):
-        def bad(raw):
-            raw["decision"][0]["fixes"] = ["aggressor[spi_nope].f0_hz"]
-        with self.assertRaisesRegex(fp.BoardError, "D1: path 'aggressor\\[spi_nope\\].f0_hz' does not resolve"):
-            board(mutate=bad)
+
+    def test_negative_rejection_is_rejected(self):
+        edits = {
+            "rejection.saw": lambda raw: raw["rejection"]["saw"]["points"].__setitem__(6, [430e6, -3, 0, 0]),
+            "SF8-BW125.selectivity": lambda raw: raw["mode"][0]["selectivity"]["points"].__setitem__(0, [0, -1, 0, 0]),
+            "tx.lpf_rejection_db": lambda raw: raw["tx"]["lpf_rejection_db"]["points"].__setitem__(0, [437.4e6, -1, 0, 0]),
+            "image_rejection_db": lambda raw: raw["rejection"]["image_rejection_db"].update(iv=[-5, 54, 54]),
+        }
+        for where, edit in edits.items():
+            with self.subTest(where), self.assertRaisesRegex(fp.BoardError, f"{where}: rejection must not be negative"):
+                board(mutate=edit)
+
+    def test_raw_tx_harmonic_levels_may_be_negative(self):
+        self.assertLess(board().tx_raw.points[0][1], 0)
 
     def test_mixer_input_must_be_a_line_aggressor(self):
         def bad(raw):
@@ -185,23 +225,28 @@ class BoardBoundary(unittest.TestCase):
 
 class DesignDecisions(unittest.TestCase):
     def test_spi0_back_at_9_375_mhz_fails_on_a_product_made_in_the_sx1268(self):
-        b = board(mutate=set_f0("spi_sx", 9.375e6))
+        b = board(mutate=redecide("spi_sx", 9.375e6))
         f = findings_for(b, "spi_sx*33+tcxo*4[sx1268]")[CH]
         self.assertAlmostEqual(f.product.freq.typ, 437.375e6, delta=1, msg="33 x 9.375 + 4 x 32 = 437.375 MHz")
         self.assertEqual(f.status, "FAIL")
-        self.assertTrue(any("spi_sx*33+tcxo*4[sx1268]" in p for p in problems(b)))
+        rx = fp.rx_findings(b)
+        line = next(u for u in fp.verdicts(rx) if f in getattr(u, "members", ()))
+        self.assertEqual(line.target, f"line@437375000Hz@{CH}", "two more SX1268 products share 437.375 MHz")
+        self.assertEqual(line.status, "FAIL")
+        self.assertIn(f"FP-RX line@437375000Hz@{CH}: FAIL with no exception", "\n".join(fp.check(b, [], rx, [])))
 
     def test_boot_state_blocks_once_it_receives(self):
         def receive_in_boot(raw):
-            raw["operating_state"][1]["receive"] = True
+            raw["operating_state"][1].update(receive=True, decision="")
+            raw["decision"] = [d for d in raw["decision"] if d["id"] != "D5"]
         blocked = problems(board(mutate=receive_in_boot))
         self.assertTrue(blocked)
         self.assertTrue(all("buck_3v3_freerun" in p for p in blocked), blocked[:3])
 
 
 class MixerModel(unittest.TestCase):
-    PAIR = (clock("mix_a", 200e6, iso=(40, 50, 60), max_harmonic=3)
-            + clock("mix_b", 237.4e6, iso=(40, 50, 60), max_harmonic=3))
+    PAIR = (clock("mix_a", 200e6, iso=(40, 50, 60))
+            + clock("mix_b", 237.4e6, iso=(40, 50, 60)))
     FUND = "fundamental c = 2 x 3.3 x 0.5 / (pi 0.5) = 2.1008 V = 16.448 dBm"
 
     def pair_ids(self, b):
@@ -221,11 +266,12 @@ class MixerModel(unittest.TestCase):
         self.assertEqual(f.product.isolation, fp.Iv(0, 0, 0, f.product.isolation.src, f.product.isolation.measure))
 
     def test_lna_third_order_route_wins_for_strong_tones(self):
-        b = board(clock("im_a", 300e6, iso=ZERO, max_harmonic=3) + clock("im_b", 162.6e6, iso=ZERO, max_harmonic=3))
+        b = board(clock("im_a", 300e6, iso=(10, 10, 10)) + clock("im_b", 162.6e6, iso=(10, 10, 10)))
         f = findings_for(b, "im_a*2-im_b*1[lna]")[CH]
         self.assertAlmostEqual(f.product.freq.typ, 437.4e6, delta=1, msg="2 x 300 - 162.6")
-        self.assertAlmostEqual(f.product.level.typ, 22.34, delta=0.01,
-                               msg="2 P(300 MHz) + P(162.6 MHz) - 2 IIP3 = 3 x 16.448 - 27 beats IIP2 route 4.92 + 16.45 - 23.5")
+        self.assertAlmostEqual(f.product.level.typ, -7.66, delta=0.01,
+                               msg="2 P(300 MHz) + P(162.6 MHz) - 2 IIP3 = 3 x (16.448 - isolation 10) - 27 beats the "
+                                   "IIP2 route (4.92 - 10) + (16.45 - 10) - 23.5 = -22.1")
 
     def test_switching_mixer_takes_weaker_input_minus_conversion_loss_and_output_isolation(self):
         b = board(self.PAIR + mixer("seed_mix", {"mix_a": ZERO, "mix_b": (5, 10, 15)}), drop_lna)
@@ -246,7 +292,7 @@ class MixerModel(unittest.TestCase):
 
     def test_high_order_pair_on_channel_is_generated(self):
         fb = (437.4e6 - 12 * 9.375e6) / 13
-        b = board(clock("hx_a", 9.375e6, max_harmonic=60) + clock("hx_b", fb, max_harmonic=25)
+        b = board(clock("hx_a", 9.375e6) + clock("hx_b", fb)
                   + mixer("seed_mix", {"hx_a": ZERO, "hx_b": ZERO}))
         f = findings_for(b, "hx_a*12+hx_b*13[seed_mix]")[CH]
         self.assertEqual(f.offset.lo, 0, "12 x 9.375 + 13 x 24.9923 = 437.400 MHz")
@@ -254,27 +300,31 @@ class MixerModel(unittest.TestCase):
                                msg="weaker is hx_b*13: c = 3.3 / (pi 6.5) / (pi 324.9e6 1e-9) = 0.158 V = -6.01 dBm; loss 30")
 
     def test_difference_product_on_channel_fails_whichever_clock_is_higher(self):
-        b = board(clock("mix_lo", 237.4e6, max_harmonic=3) + clock("mix_hi", 674.8e6, max_harmonic=3)
+        b = board(clock("mix_lo", 237.4e6) + clock("mix_hi", 674.8e6)
                   + mixer("seed_mix", {"mix_lo": ZERO, "mix_hi": ZERO}))
         f = findings_for(b, "mix_hi*1-mix_lo*1[seed_mix]")[CH]
         self.assertAlmostEqual(f.product.freq.typ, 437.4e6, delta=1)
         self.assertEqual(f.status, "FAIL")
 
     def test_mixing_product_with_an_unpinned_comb_has_no_typical_offset(self):
-        b = board(clock("comb", (1.0e6, 1.5e6, 2.0e6), max_harmonic=400) + clock("pin", 25e6, max_harmonic=20)
+        b = board(clock("comb", (1.0e6, 1.5e6, 2.0e6)) + clock("pin", 25e6)
                   + mixer("seed_mix", {"comb": ZERO, "pin": ZERO}), drop_lna)
         f = findings_for(b, "comb*8+pin*17[seed_mix]")[CH]
         self.assertFalse(f.product.pinned, "comb*8 spans 8..16 MHz, wider than its 1.5 MHz spacing; pin*17 alone is pinned")
         self.assertEqual(f.offset.typ, f.offset.lo)
 
     def test_signals_in_disjoint_operating_states_never_mix(self):
+        def scope_and_drop_lna(raw):
+            drop_lna(raw)
+            if aggressor(raw, "st_b").get("states") == ["boot"]:
+                decision(raw, "D5")["scopes"].append("st_b")
+
         def pair(states_b):
-            return board(clock("st_a", 200e6, max_harmonic=3, states=["run"])
-                         + clock("st_b", 237.4e6, max_harmonic=3, states=states_b)
-                         + mixer("seed_mix", {"st_a": ZERO, "st_b": ZERO}), drop_lna)
-        self.assertEqual({p.id for p in fp.products(pair(["boot"])) if p.mixer == "seed_mix"}, set(),
-                         "run and boot never coexist")
-        self.assertIn("st_a*1+st_b*1[seed_mix]", {p.id for p in fp.products(pair(["run"]))})
+            return board(clock("st_a", 200e6, states=["run"])
+                         + clock("st_b", 237.4e6, states=states_b)
+                         + mixer("seed_mix", {"st_a": ZERO, "st_b": ZERO}), scope_and_drop_lna)
+        self.assertEqual(findings_for(pair(["boot"]), "st_a*1+st_b*1[seed_mix]"), {}, "run and boot never coexist")
+        self.assertTrue(findings_for(pair(["run"]), "st_a*1+st_b*1[seed_mix]"))
 
     def test_mixing_product_listed_when_only_its_worst_corner_reaches_the_threshold(self):
         b = board(self.PAIR + mixer("seed_mix", {"mix_a": ZERO, "mix_b": ZERO}, loss=(20, 100, 110), out_iso=(60, 70, 80)),
@@ -282,6 +332,16 @@ class MixerModel(unittest.TestCase):
         f = findings_for(b, "mix_a*1+mix_b*1[seed_mix]")[CH]
         self.assertEqual(f.status, "AT RISK",
                          "worst 16.45 - 20 - 60 = -63.6 dBm reaches -128.65; typical 16.45 - 100 - 70 = -153.6 does not")
+
+    def test_harmonics_are_searched_past_any_fixed_order(self):
+        f = findings_for(board(clock("h70", 437.4e6 / 70, ppm=1)), "h70*70")[CH]
+        self.assertEqual(f.offset.lo, 0, "70 x 6.2486 MHz = 437.400 MHz")
+        self.assertIn("sysclk*7-xtal_mcu*51[rp2354a]", {f.product.id for f in committed()[1]},
+                      "xtal_mcu harmonic 51 was beyond the old max_harmonic 50")
+
+    def test_max_harmonic_is_refused(self):
+        with self.assertRaisesRegex(fp.BoardError, "max_harmonic is gone"):
+            board(mutate=lambda raw: aggressor(raw, "tcxo").update(max_harmonic=20))
 
     def test_products_that_cannot_reach_the_threshold_are_not_listed(self):
         quiet = clock("quiet", 437.4e6 / 20, iso=(60, 120, 130))
@@ -342,7 +402,7 @@ class ReceiveSpurs(unittest.TestCase):
         self.assertIn(wide[CH].status, ("AT RISK", "FAIL"))
 
     def test_unpinned_comb_typical_offset_is_the_nearest_offset(self):
-        b = board(clock("comb", (0.5e6, 1.2e6, 2.2e6), max_harmonic=400) + clock("pin", 438e6 / 20))
+        b = board(clock("comb", (0.5e6, 1.2e6, 2.2e6)) + clock("pin", 438e6 / 20))
         f = findings_for(b, "comb*300")[CH]
         self.assertEqual(f.product.freq.typ, 380e6, "300 x 1.2 MHz = 360 MHz, clipped to the span")
         self.assertEqual((f.offset.lo, f.offset.typ), (0, 0), "300 x [0.5, 2.2] MHz covers the channel")
@@ -360,6 +420,175 @@ class ReceiveSpurs(unittest.TestCase):
         self.assertAlmostEqual(with_saw.margin.lo - without.margin.lo, 17, delta=0.5)
 
 
+class Scoping(unittest.TestCase):
+    def test_moving_an_aggressor_into_boot_only_fails_parse(self):
+        with self.assertRaisesRegex(fp.BoardError, "aggressor spi_sx: lives only in states without receive \\(boot\\)"):
+            board(mutate=lambda raw: aggressor(raw, "spi_sx").update(states=["boot"]))
+
+    def test_deleting_the_decision_a_state_names_fails_parse(self):
+        def drop_d5(raw):
+            raw["decision"] = [d for d in raw["decision"] if d["id"] != "D5"]
+        with self.assertRaisesRegex(fp.BoardError, "operating_state boot: names decision 'D5', which is not declared"):
+            board(mutate=drop_d5)
+
+    def test_state_without_receive_must_name_a_decision(self):
+        with self.assertRaisesRegex(fp.BoardError, "operating_state boot: .* the decision that makes it true"):
+            board(mutate=lambda raw: raw["operating_state"][1].pop("decision"))
+
+    def test_scopes_must_name_exactly_the_aggressors_living_only_there(self):
+        with self.assertRaisesRegex(fp.BoardError, "decision D5: scopes 'tcxo'"):
+            board(mutate=lambda raw: decision(raw, "D5")["scopes"].append("tcxo"))
+
+    def test_decision_why_must_not_be_empty(self):
+        with self.assertRaisesRegex(fp.BoardError, "decision D5: .*must not be empty"):
+            board(mutate=lambda raw: decision(raw, "D5").update(why=" "))
+
+    def test_a_pair_that_shares_only_boot_needs_a_scoped_aggressor(self):
+        def second_receive_state(raw):
+            raw["operating_state"].append({"id": "run2", "receive": True, "description": "test"})
+        extra = (clock("s_a", 200e6, states=["run", "boot"])
+                 + clock("s_b", 237.4e6, states=["run2", "boot"]))
+        with self.assertRaisesRegex(fp.BoardError, "mixer lna: s_a and s_b share only states without receive"):
+            board(extra, second_receive_state)
+
+    def test_half_filled_approval_is_rejected(self):
+        with self.assertRaisesRegex(fp.BoardError, "approved_by and approved_on are set together"):
+            board(mutate=lambda raw: decision(raw, "D5").update(approved_by="Michael"))
+
+    def test_unapproved_scoping_decision_is_pending_with_the_findings_it_scopes(self):
+        b, findings, _ = committed()
+        scoped = [f for f in findings if not f.receive]
+        self.assertTrue(scoped)
+        self.assertTrue(all("buck_3v3_freerun" in f.product.sources for f in scoped))
+        d5 = next(p for p in fp.pending(b, findings) if p.startswith("D5:"))
+        self.assertIn(f"Scopes buck_3v3_freerun to states without receive: {len(scoped)} findings", d5)
+        self.assertEqual(problems(b), [], "pending approval does not block")
+
+        def approve(raw):
+            decision(raw, "D5").update(approved_by="test approver", approved_on="2026-12-24")
+        approved = board(mutate=approve)
+        self.assertFalse([p for p in fp.pending(approved, findings) if p.startswith("D5:")])
+
+
+class Requirements(unittest.TestCase):
+    CASES = {
+        "D1": lambda raw: aggressor(raw, "spi_sx")["f0_hz"].update(nominal=9.375e6),
+        "D1 sysclk": lambda raw: aggressor(raw, "sysclk")["f0_hz"].update(nominal=133e6),
+        "D1 allowed range": lambda raw: aggressor(raw, "spi_sx").pop("f_allowed_hz"),
+        "D2": lambda raw: aggressor(raw, "spi_w5500")["f0_hz"].update(nominal=25e6),
+        "D3": lambda raw: aggressor(raw, "buck_sync")["f0_hz"].update(nominal=1.4e6),
+        "D3 part": lambda raw: aggressor(raw, "buck_3v3").update(part="LMR33630"),
+        "D3 RT": lambda raw: aggressor(raw, "buck_3v3_freerun").update(rt_ohm=100e3),
+        "D4": lambda raw: raw["channel"].append({"id": "437.485", "freq_hz": 437.485e6}),
+        "D4 frequency": lambda raw: raw["channel"][0].update(freq_hz=437.5e6),
+        "D5": lambda raw: aggressor(raw, "buck_3v3_freerun").update(states=["run", "boot"]),
+    }
+
+    def test_each_decision_refuses_a_board_that_breaks_it(self):
+        for case, edit in self.CASES.items():
+            with self.subTest(case), self.assertRaisesRegex(fp.BoardError, f"decision {case.split()[0]}\\.requires"):
+                board(mutate=edit)
+
+    def test_malformed_or_unresolved_paths_fail_parse(self):
+        for path, why in (("aggressor[spi_sx]..f0_hz", "malformed"), ("aggressor[spi_sx] f0_hz", "malformed"),
+                          ("aggressor[spi_nope].f0_hz", "matches 0 entries"), ("receiver.nf_db.bogus", "no 'bogus'"),
+                          ("", "malformed")):
+            def edit(raw, path=path):
+                decision(raw, "D2")["requires"][0]["path"] = path
+            with self.subTest(path), self.assertRaisesRegex(fp.BoardError, f"decision D2.requires\\[0\\]: .*{why}"):
+                board(mutate=edit)
+
+    def test_selector_matching_two_entries_fails_parse(self):
+        def twice(raw):
+            raw["probe"] = [{"id": "x"}, {"name": "x"}]
+            decision(raw, "D2")["requires"].append({"path": "probe[x].id", "equals": "x"})
+        with self.assertRaisesRegex(fp.BoardError, "\\[x\\] matches 2 entries, not 1"):
+            board(mutate=twice)
+
+    def test_requirement_needs_exactly_one_op(self):
+        def two_ops(raw):
+            decision(raw, "D2")["requires"][0]["contains"] = "x"
+        with self.assertRaisesRegex(fp.BoardError, "one op"):
+            board(mutate=two_ops)
+
+    def test_free_form_fixes_field_is_gone(self):
+        with self.assertRaisesRegex(fp.BoardError, "unknown keys \\['fixes'\\]"):
+            board(mutate=lambda raw: decision(raw, "D1").update(fixes=["aggressor[spi_sx].f0_hz"]))
+
+    def test_equals_keeps_true_apart_from_1(self):
+        self.assertFalse(fp.same(True, 1))
+        self.assertTrue(fp.same(15e6, 15000000))
+
+
+class CoincidentLines(unittest.TestCase):
+    # c = 2 x 3.3 x 0.5 / (pi 20 0.5) / (pi 437.4e6 1e-9) = 0.0764 V: level hi -12.33 dBm, typ (2 V) -16.68 dBm.
+    # Isolation lo 119.32 puts one product's worst margin at -128.65 - (-12.33 - 119.32) = +3.00 dB.
+    @staticmethod
+    def twins(n, iso=(119.32, 130, 140), ppm=0):
+        return "".join(clock(f"twin{i}", 437.4e6 / 20, ppm=ppm, amplitude=(1, 2, 3.3), iso=iso) for i in range(n))
+
+    def lines(self, b):
+        return {u.target: u for u in fp.verdicts(findings_of(b, fp.own_products(b))) if isinstance(u, fp.Coincident)}
+
+    def test_two_equal_lines_add_6_db_worst_and_3_db_typical(self):
+        b = board(self.twins(2))
+        alone = findings_for(b, "twin0*20")[CH]
+        self.assertAlmostEqual(alone.margin.lo, 3.00, delta=0.01)
+        self.assertEqual(alone.status, "PASS")
+        line = self.lines(b)[f"line@437400000Hz@{CH}"]
+        self.assertEqual({f.product.id for f in line.members}, {"twin0*20", "twin1*20"})
+        self.assertAlmostEqual(line.margin.lo, 3.00 - 6.02, delta=0.01, msg="voltages add: 20 log10(2)")
+        self.assertAlmostEqual(line.margin.typ, alone.margin.typ - 3.01, delta=0.01, msg="powers add: 10 log10(2)")
+        self.assertEqual(line.status, "AT RISK")
+
+    def test_a_line_that_fails_only_combined_blocks(self):
+        # Typical alone: -127.12 - (-16.68 - 112.44) = +2.00 dB. Three in power: 2.00 - 4.77 = -2.77 dB.
+        b = board(self.twins(3, iso=(105, 112.44, 140)))
+        own = findings_of(b, fp.own_products(b))
+        self.assertTrue(all(f.status != "FAIL" for f in own if f.product.sources[0].startswith("twin")))
+        line = self.lines(b)[f"line@437400000Hz@{CH}"]
+        self.assertAlmostEqual(line.margin.typ, -2.77, delta=0.01)
+        self.assertEqual(line.status, "FAIL")
+        self.assertIn(f"FP-RX line@437400000Hz@{CH}: FAIL with no exception", "\n".join(fp.check(b, [], own, [])))
+
+    def test_unpinned_products_stand_alone(self):
+        b = board(clock("comb_a", (1.0e6, 1.5e6, 2.0e6))
+                  + clock("comb_b", (1.0e6, 1.5e6, 2.0e6)), drop_lna)
+        self.assertFalse([u for u in self.lines(b).values() if "comb_a" in u.sources])
+
+    def test_lines_a_few_hz_apart_do_not_add(self):
+        b = board(clock("twin0", 437.4e6 / 20, ppm=0) + clock("twin1", (437.4e6 + 40) / 20, ppm=0))
+        twins = {"twin0*20", "twin1*20"}
+        self.assertFalse([u for u in self.lines(b).values() if twins & {f.product.id for f in u.members}],
+                         "40 Hz apart at the product: two lines, not one")
+
+
+class BoardOutputs(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.board, cls.findings, cls.units = committed()
+
+    def test_headline_counts_every_aggressor_including_the_scoped_one(self):
+        md = fp.render_markdown(self.board, self.findings, self.units, fp.tx_findings(self.board), [])
+        head = md.splitlines()[2]
+        counts = [int(x) for x in re.findall(r"[🟢🟡🔴⚪] (\d+)", head.split("TX harmonics")[0])]
+        disabled = int(re.search(r"(\d+) disabled", head).group(1))
+        self.assertEqual(sum(counts) + disabled, len(self.board.aggressors), head)
+        self.assertIn("⚪ 1 scoped to states without receive", head)
+
+    def test_check_lists_pending_approvals_and_passes(self):
+        result = subprocess.run([sys.executable, str(SCRIPT), "--check"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout[-2000:])
+        self.assertIn("Pending approval (review, not blocking):", result.stdout)
+        self.assertIn("  D5: ", result.stdout)
+
+    def test_a_board_without_any_mixer_fails_parse(self):
+        for edit, why in ((lambda raw: raw.pop("mixer"), "board: missing 'mixer'"),
+                          (lambda raw: raw.update(mixer=[]), "declare at least one \\[\\[mixer\\]\\]")):
+            with self.subTest(why), self.assertRaisesRegex(fp.BoardError, why):
+                board(mutate=edit)
+
+
 class TxHarmonics(unittest.TestCase):
     def test_removing_the_lpf_fails_the_second_harmonic(self):
         def no_lpf(raw):
@@ -368,25 +597,32 @@ class TxHarmonics(unittest.TestCase):
         self.assertEqual(tx["437.400*2"].status, "FAIL")
 
 
-def exceptions_for(b, findings=None):
-    findings = findings if findings is not None else fp.rx_findings(b) + fp.tx_findings(b)
-    return [{"check": f.check, "target": f.target, "reason": "test", "approver": "test", "date": "2026-12-22",
-             "fingerprint": fp.fingerprint(b, f)}
-            for f in findings if f.status == "FAIL" and getattr(f, "receive", True)]
+@functools.cache
+def seeded():
+    """The committed board plus a clock whose 20th harmonic sits on the channel, evaluated once."""
+    b = board(SEED_20TH)
+    return b, fp.rx_findings(b), fp.tx_findings(b)
+
+
+def exceptions_for(b, rx, tx):
+    """One exception per blocking verdict, as an approver would write them."""
+    return [{"check": u.check, "target": u.target, "reason": "test", "approver": "test", "date": "2026-12-22",
+             "fingerprint": fp.fingerprint(b, u)}
+            for u in [u for u in fp.verdicts(rx) if u.receive] + tx if u.status == "FAIL"]
 
 
 class Exceptions(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.seeded = board(SEED_20TH)
-        cls.findings = fp.rx_findings(cls.seeded) + fp.tx_findings(cls.seeded)
-        cls.excs = exceptions_for(cls.seeded, cls.findings)
+        cls.seeded, cls.rx, cls.tx = seeded()
+        cls.excs = exceptions_for(cls.seeded, cls.rx, cls.tx)
 
     def test_matching_exception_suppresses_and_edit_makes_it_stale(self):
-        self.assertTrue(fp.check(self.seeded, [], self.findings))
-        self.assertEqual(fp.check(self.seeded, self.excs, self.findings), [])
+        self.assertTrue(fp.check(self.seeded, [], self.rx, self.tx))
+        self.assertEqual(fp.check(self.seeded, self.excs, self.rx, self.tx), [])
         moved = board(clock("seed", 437.4e6 / 20 + 100))
-        stale = [p for p in problems(moved, self.excs) if p.startswith("FP-RX seed*20@")]
+        stale = [p for p in fp.check(moved, self.excs, findings_of(moved, fp.own_products(moved)), [])
+                 if p.startswith("FP-RX seed*20@")]
         self.assertTrue(stale)
         self.assertTrue(all("stale" in p for p in stale), stale)
 
@@ -412,12 +648,16 @@ class Exceptions(unittest.TestCase):
                 fp.parse_exceptions({"exception": [e]})
 
     def test_exception_for_a_missing_or_passing_finding_is_stale(self):
-        passing = next(f for f in self.findings if f.status == "PASS")
-        excs = self.excs + [dict(self.excs[0], target="nope@437.400/SF8-BW125"),
-                            dict(self.excs[0], target=passing.target)]
-        got = [p for p in fp.check(self.seeded, excs, self.findings) if "stale" in p]
+        units = fp.verdicts(self.rx)
+        passing = next(u for u in units if isinstance(u, fp.Finding) and u.receive and u.status == "PASS")
+        line = next(u for u in units if isinstance(u, fp.Coincident))
+        member = line.members[0]
+        excs = self.excs + [dict(self.excs[0], target=t)
+                            for t in ("nope@437.400/SF8-BW125", passing.target, member.target)]
+        got = [p for p in fp.check(self.seeded, excs, self.rx, self.tx) if "stale" in p]
         self.assertEqual(got, ["FP-RX nope@437.400/SF8-BW125: stale exception, the target matches no finding",
-                               f"{passing.check} {passing.target}: stale exception, the finding is now PASS"])
+                               f"FP-RX {passing.target}: stale exception, the finding is now PASS",
+                               f"FP-RX {member.target}: stale exception, the product is judged on {line.target}"])
 
 
 class CheckExitCode(unittest.TestCase):
@@ -429,13 +669,15 @@ class CheckExitCode(unittest.TestCase):
                                    "--exceptions", str(Path(d) / "exceptions.toml"), "--check"],
                                   capture_output=True, text=True)
 
-    def test_check_exits_1_on_seeded_fail(self):
-        seeded = self.run_check(BASE + SEED_20TH)
-        self.assertEqual(seeded.returncode, 1, seeded.stdout + seeded.stderr)
-        self.assertIn("seed*20@437.400/SF8-BW125: FAIL with no exception", seeded.stdout)
+    def test_check_exits_1_on_a_seeded_fail_and_on_a_line_that_fails_only_combined(self):
+        seed = clock("seed", 437.42e6 / 20)
+        result = self.run_check(BASE + seed + CoincidentLines.twins(3, iso=(105, 112.44, 140)))
+        self.assertEqual(result.returncode, 1, result.stdout[-2000:] + result.stderr)
+        self.assertIn(f"FP-RX seed*20@{CH}: FAIL with no exception", result.stdout, "20 kHz off the twins' line")
+        self.assertIn(f"FP-RX line@437400000Hz@{CH}: FAIL with no exception", result.stdout)
 
     def test_check_accepts_exceptions_file(self):
-        excs = exceptions_for(board(SEED_20TH))
+        excs = exceptions_for(*seeded())
         text = "".join('[[exception]]\n' + "".join(f'{k} = "{v}"\n' for k, v in e.items()) for e in excs)
         result = self.run_check(BASE + SEED_20TH, text)
         self.assertEqual(result.returncode, 0, result.stdout[-2000:])

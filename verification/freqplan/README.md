@@ -13,7 +13,7 @@ A CW spur inside the LoRa channel is treated as in-band noise after dechirping. 
 
 Two signals make a mixing product only where they meet in a nonlinear element. Each such element is a `[[mixer]]` in `board.toml`, with the list of signals that reach it. A pair of signals that meets in no element makes no product.
 
-For each pair of inputs to a mixer, harmonic `m` of one and harmonic `k` of the other make products at `m*fa + k*fb` and `|m*fa - k*fb|`. Every `m` and `k` that lands in the analysis span is checked. There is no order cut.
+For each pair of inputs to a mixer, harmonic `m` of one and harmonic `k` of the other make products at `m*fa + k*fb` and `|m*fa - k*fb|`. Every `m` and `k` that lands in the analysis span is checked. There is no order cut and no harmonic cap. The trapezoid envelope falls with `n`, so for each aggressor and each mixer pair the search stops at the first harmonic whose best case cannot reach the search floor. Nothing above it can.
 
 Four numbers decide how loud a product is at the LNA input:
 
@@ -26,13 +26,23 @@ Four numbers decide how loud a product is at the LNA input:
 
 The declared mixers are the RP2354A (core, clocks and I/O), the SX1268 (SPI and XTA pins), the W5500 die, and the LNA. Every line aggressor reaches the LNA at its own isolation budget, so every pair meets there at least. A product's id names the element that made it, for example `sysclk*3-xtal_mcu*1[rp2354a]`.
 
-Products whose worst-corner level at the LNA input is below the lowest receive threshold pass in every window. They are not listed. Harmonic levels fall with `n`, so this also bounds how far the search runs.
+The search floor is `analysis.coherent_headroom_db` (10 dB) below the lowest receive threshold, at the LNA input in the worst corner. A product below the threshold passes alone, but hundreds of them on one coincident line add, so the search goes deeper than the threshold. Weaker products are not listed. This is a cut, and it is measured: on the 438.000 MHz line the worst-corner margin is -35.3 dB with no headroom, -36.7 dB at 10 dB, and -40.1 dB at 40 dB. The typical margin, which decides FAIL, stays at 18.3 dB throughout. A deeper search costs run time (about 2 s at 10 dB, 4 s at 20 dB, 38 s at 40 dB).
+
+## Coincident lines
+
+Clocks locked to the same crystal put many products on exactly the same frequency. At 438.000 MHz, for example, hundreds of RP2354A products coincide. They add. Pinned products in one window whose typical frequencies agree to 1 Hz and whose intervals overlap are judged together as one line. The worst corner adds their voltages in phase, which is the loudest they can be. The typical case adds their powers. The line's status replaces each member's own status. Unpinned products (combs whose tolerance lets adjacent harmonics overlap) stand alone, because nothing fixes their phase or frequency relative to each other. Products from two different crystals that happen to share a typical frequency are also added in phase, which is conservative.
+
+Each verdict has one target id. A line with two or more products is `line@<typical Hz>@<window>`, for example `line@438000000Hz@437.400/SF7-BW500`. A pinned product alone on its frequency keeps its own id, `<product>@<window>`. Unpinned products and broadband line codes always keep their own id. When a product joins a line, an exception written for the product alone goes stale, and `--check` names the line it now belongs to.
 
 ## Design decisions and operating states
 
-`board.toml` records each design choice the check depends on as a `[[decision]]`: the statement, why, its source, the fields it sets (`fixes`), and what guards it. `results.md` shows them at the top. The schematic and the firmware must follow them. CI runs the check on every commit, so changing a divider or a part re-runs it. `f_allowed_hz` on an aggressor rejects a frequency outside the part's limits when the board is parsed.
+`board.toml` records each design choice the check depends on as a `[[decision]]`: the statement, why, its source, what guards it, and the values it `requires`. `results.md` shows them at the top. The schematic and the firmware must follow them.
 
-An `[[operating_state]]` says whether the radio receives. An aggressor can list the states it exists in. A product exists in the states its aggressors share. A finding in a state without receive is reported, marked with its state, and does not block CI. A state without receive needs a `reason`. Today only the free-running buck (`boot`) is in such a state, by decision D5.
+Each entry in `requires` is a path into `board.toml` and one test, for example `{ path = "aggressor[spi_sx].f0_hz.nominal", equals = 15e6 }`. A path is `key` or `key[name]` segments joined by dots. `[name]` picks the one list entry whose `name`, `id` or `aggressor` matches. The tests are `equals`, `contains` (text) and `length` (list). The board fails to parse when a path is malformed, does not resolve, or holds a different value. To change a required value, change the decision with it. `f_allowed_hz` on an aggressor also rejects a frequency outside the part's limits.
+
+An `[[operating_state]]` says whether the radio receives. An aggressor can list the states it exists in. A product exists in the states its aggressors share. A finding in a state without receive is reported, marked with its state, and does not block CI. Such a state needs a `reason` and names the `decision` that makes it true. That decision lists in `scopes` every aggressor allowed to live only in states without receive. Any other aggressor placed only there fails to parse, so a state cannot be used to silence a finding. Today only the free-running buck (`boot`) is scoped, by decision D5.
+
+`approved_by` and `approved_on` record who signed a decision. Only the approver fills them in, never an agent (#25). An unapproved decision does not block CI. `--check` and `results.md` list it under "Pending approval", and a scoping decision shows the findings it keeps from blocking.
 
 ## Run it
 
@@ -68,6 +78,6 @@ CI blocks on any FAIL without a valid exception. To accept one:
 2. Add an `[[exception]]` entry to `exceptions.toml` with `check`, `target`, `reason`, `approver`, `date` and `fingerprint`. The schema is at the top of that file.
 3. Run `--check` again. It should pass.
 
-`reason`, `approver` and `date` must not be empty. An exception whose target matches no finding, or matches a finding that is no longer FAIL, is stale and blocks `--check` until someone removes it.
+`reason`, `approver` and `date` must not be empty. An exception whose target matches no verdict, names a product that is now judged on a coincident line, or matches a verdict that is no longer FAIL, is stale and blocks `--check` until someone removes it.
 
 The fingerprint is a hash of every declaration the finding depends on: its aggressors, its channel and mode, the rejection tables, the receiver noise inputs, the analysis span, the operating states it exists in, and the mixer that made it (for a mixing product). If any of them changes, the exception no longer matches and `--check` fails until someone approves it again. Exceptions do not expire with time.

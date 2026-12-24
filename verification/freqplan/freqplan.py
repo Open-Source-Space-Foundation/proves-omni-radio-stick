@@ -81,7 +81,6 @@ class Line:
     amplitude: Iv
     duty: float
     rise: Iv
-    max_harmonic: int
     isolation: Iv
     measure: str
     part: str
@@ -114,6 +113,7 @@ class State:
     receive: bool
     description: str
     reason: str
+    decision: str  # the decision that makes a state without receive true; empty for a receive state
 
 
 @dataclass(frozen=True)
@@ -173,13 +173,27 @@ class Mixer:
 
 
 @dataclass(frozen=True)
+class Requirement:
+    path: str
+    op: str
+    value: object
+
+
+@dataclass(frozen=True)
 class Decision:
     id: str
     statement: str
     why: str
     source: str
-    fixes: tuple[str, ...]
     guard: str
+    requires: tuple[Requirement, ...]
+    scopes: tuple[str, ...]  # aggressors allowed to live only in states without receive
+    approved_by: str
+    approved_on: str
+
+    @property
+    def approved(self) -> bool:
+        return bool(self.approved_by)
 
 
 @dataclass(frozen=True)
@@ -225,6 +239,42 @@ class Finding:
     def target(self) -> str:
         return f"{self.product.id}@{self.window.id}"
 
+    @property
+    def label(self) -> str:
+        return self.product.id
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        return self.product.sources
+
+
+@dataclass(frozen=True)
+class Coincident:
+    """Pinned products on one line in one window. They lock to the same crystals, so the worst corner adds their
+    voltages and the typical case adds their powers."""
+    window: Window
+    freq: Iv
+    members: tuple[Finding, ...]
+    margin: Iv
+    status: str
+    receive: bool = True
+    check: str = "FP-RX"
+
+    @property
+    def target(self) -> str:
+        return f"line@{round(self.freq.typ)}Hz@{self.window.id}"
+
+    @property
+    def label(self) -> str:
+        return f"{len(self.members)} products on {mhz(self.freq.typ)} MHz"
+
+    @property
+    def sources(self) -> tuple[str, ...]:
+        return tuple(sorted({s for f in self.members for s in f.product.sources}))
+
+
+Verdict = Finding | Coincident
+
 
 @dataclass(frozen=True)
 class TxFinding:
@@ -256,7 +306,7 @@ class Board:
     image_rejection: Iv
     mixers: tuple[Mixer, ...]
     states: dict[str, State]
-    decisions: tuple[Decision, ...]
+    decisions: dict[str, Decision]
     tx_power: Iv
     tx_channels: tuple[tuple[str, float], ...]
     tx_max_harmonic: int
@@ -266,6 +316,7 @@ class Board:
     tcxo_ppm: Iv
     bands: tuple[dict, ...]
     assumptions: tuple[str, ...]
+    coherent_headroom: float
 
     @property
     def by_name(self) -> dict[str, Aggressor]:
@@ -273,8 +324,14 @@ class Board:
 
     @property
     def cutoff(self) -> float:
-        """The lowest receive threshold. A product below it at the LNA input in its worst corner passes everywhere."""
+        """The lowest receive threshold. A product below it at the LNA input in its worst corner passes alone."""
         return min(w.threshold.lo for w in self.windows)
+
+    @property
+    def prune_floor(self) -> float:
+        """Products are searched down to this level, coherent_headroom_db below the cutoff, so that weak products
+        that add on a coincident line are still counted."""
+        return self.cutoff - self.coherent_headroom
 
 
 # ---------------------------------------------------------------- parsing (the only validation boundary)
@@ -312,7 +369,9 @@ def parse_iv(d, where: str, ctx_measure: str = "") -> Iv:
     return Iv(lo, typ, hi, src, measure)
 
 
-def parse_table(d, where: str) -> Table:
+def parse_table(d, where: str, rejection: bool) -> Table:
+    """rejection = True: values are losses in dB. The search prunes products before rejection is applied, which is
+    sound only when rejection cannot add level, so a negative value is refused."""
     if not isinstance(d, dict):
         raise BoardError(f"{where}: expected {{ points = [[x, lo, typ, hi], ...], src = ... }}")
     src, measure = parse_src(d, where, "")
@@ -325,6 +384,8 @@ def parse_table(d, where: str) -> Table:
             raise BoardError(f"{where}: x values must increase strictly, got {a[0]} then {b[0]}")
     if any(not p[1] <= p[2] <= p[3] for p in pts):
         raise BoardError(f"{where}: each point must satisfy lo <= typ <= hi")
+    if rejection and any(p[1] < 0 for p in pts):
+        raise BoardError(f"{where}: rejection must not be negative, got {next(p for p in pts if p[1] < 0)}")
     return Table(pts, src, measure)
 
 
@@ -342,6 +403,8 @@ def check_allowed(d: dict, f0: Iv, where: str) -> None:
     a = d["f_allowed_hz"]
     parse_src(a, f"{where}.f_allowed_hz", "")
     lo, hi = need(a, "range", f"{where}.f_allowed_hz")
+    if lo > hi:
+        raise BoardError(f"{where}.f_allowed_hz: range must be [lo, hi] with lo <= hi")
     if f0.lo < lo or f0.hi > hi:
         raise BoardError(f"{where}: f0 {f0.lo / 1e6:g}..{f0.hi / 1e6:g} MHz is outside the allowed "
                          f"{lo / 1e6:g}..{hi / 1e6:g} MHz ({a['src']})")
@@ -363,7 +426,9 @@ def parse_line(d: dict, where: str, states: dict[str, State]) -> Line:
         raise BoardError(f"{where}: duty must be in (0, 1)")
     f0 = parse_iv(need(d, "f0_hz", where), f"{where}.f0_hz", c["measure"])
     check_allowed(d, f0, where)
-    return Line(f0=f0, duty=duty, max_harmonic=int(need(d, "max_harmonic", where)), **c)
+    if "max_harmonic" in d:
+        raise BoardError(f"{where}: max_harmonic is gone; the level bound decides how far harmonics are searched")
+    return Line(f0=f0, duty=duty, **c)
 
 
 def parse_broadband(d: dict, where: str, states: dict[str, State]) -> Broadband:
@@ -389,10 +454,11 @@ def parse_state(d: dict) -> State:
     receive = need(d, "receive", where)
     if not isinstance(receive, bool):
         raise BoardError(f"{where}: receive must be true or false")
-    reason = str(d.get("reason", "")).strip()
-    if not receive and not reason:
-        raise BoardError(f"{where}: a state where the radio does not receive needs a reason")
-    return State(str(need(d, "id", where)), receive, str(need(d, "description", where)), reason)
+    reason, decision = (str(d.get(k, "")).strip() for k in ("reason", "decision"))
+    if not receive and not (reason and decision):
+        raise BoardError(f"{where}: a state where the radio does not receive needs a reason and the decision that "
+                         "makes it true")
+    return State(str(need(d, "id", where)), receive, str(need(d, "description", where)), reason, decision)
 
 
 MIXER_LAWS = {
@@ -431,32 +497,115 @@ def parse_mixer(d: dict, aggressors: tuple[Aggressor, ...]) -> Mixer:
                  parse_iv(need(d, "output_isolation_db", where), f"{where}.output_isolation_db"), inputs)
 
 
+SEGMENT = r"([A-Za-z_][A-Za-z0-9_]*)(?:\[([A-Za-z0-9_.+-]+)\])?"
+PATH = re.compile(rf"{SEGMENT}(?:\.{SEGMENT})*")
+
+
 def resolve(raw: dict, path: str):
-    """Follow a path like aggressor[spi_sx].f0_hz through the raw board, or raise."""
+    """Follow key or key[selector] segments joined by dots, for example aggressor[spi_sx].f0_hz.nominal.
+    A selector matches a list entry's name, id or aggressor, and must match exactly one entry."""
+    if not isinstance(path, str) or not PATH.fullmatch(path):
+        raise BoardError(f"path {path!r} is malformed: write key or key[name] segments joined by dots")
     obj = raw
-    for key, sel in re.findall(r"([A-Za-z_0-9]+)(?:\[([^\]]*)\])?", path):
-        obj = obj[key] if isinstance(obj, dict) and key in obj else None
-        if sel and isinstance(obj, list):
-            obj = next((x for x in obj if sel in (x.get("name"), x.get("id"))), None)
-        if obj is None:
-            raise BoardError(f"path {path!r} does not resolve in the board file")
+    for key, sel in re.findall(SEGMENT, path):
+        if not (isinstance(obj, dict) and key in obj):
+            raise BoardError(f"path {path!r} does not resolve: no {key!r}")
+        obj = obj[key]
+        if sel:
+            hits = [x for x in obj if isinstance(x, dict) and sel in (x.get("name"), x.get("id"), x.get("aggressor"))] \
+                if isinstance(obj, list) else []
+            if len(hits) != 1:
+                raise BoardError(f"path {path!r} does not resolve: [{sel}] matches {len(hits)} entries, not 1")
+            obj = hits[0]
     return obj
+
+
+def same(got, want) -> bool:
+    """Equality that keeps true apart from 1."""
+    return got == want and isinstance(got, bool) == isinstance(want, bool)
+
+
+REQUIREMENT_OPS = {
+    "equals": same,
+    "contains": lambda got, want: isinstance(got, str) and isinstance(want, str) and want in got,
+    "length": lambda got, want: isinstance(got, list) and same(len(got), want),
+}
+
+
+def parse_requirement(d, where: str, raw: dict) -> Requirement:
+    if not isinstance(d, dict) or set(d) - {"path", *REQUIREMENT_OPS} or len(set(d) & set(REQUIREMENT_OPS)) != 1:
+        raise BoardError(f"{where}: write {{ path = \"...\", <op> = value }} with one op of {sorted(REQUIREMENT_OPS)}")
+    path = need(d, "path", where)
+    op = next(k for k in d if k in REQUIREMENT_OPS)
+    try:
+        got = resolve(raw, path)
+    except BoardError as e:
+        raise BoardError(f"{where}: {e}") from e
+    if not REQUIREMENT_OPS[op](got, d[op]):
+        shown = f"{len(got)} long" if op == "length" and isinstance(got, list) else repr(got)
+        raise BoardError(f"{where}: {path} is {shown}, the decision requires {op} {d[op]!r}")
+    return Requirement(path, op, d[op])
+
+
+DECISION_KEYS = ("id", "statement", "why", "source", "requires", "scopes", "guard", "approved_by", "approved_on")
 
 
 def parse_decision(d: dict, raw: dict) -> Decision:
     where = f"decision {d.get('id', '?')}"
+    unknown = set(d) - set(DECISION_KEYS)
+    if unknown:
+        raise BoardError(f"{where}: unknown keys {sorted(unknown)}; a decision has {', '.join(DECISION_KEYS)}")
     fields = {k: str(need(d, k, where)).strip() for k in ("id", "statement", "why", "source", "guard")}
     if not all(fields.values()):
         raise BoardError(f"{where}: id, statement, why, source and guard must not be empty")
-    fixes = need(d, "fixes", where)
-    if not (isinstance(fixes, list) and fixes):
-        raise BoardError(f"{where}: fixes must list the board.toml fields the decision sets")
-    for f in fixes:
-        try:
-            resolve(raw, f)
-        except BoardError as e:
-            raise BoardError(f"{where}: {e}") from e
-    return Decision(fixes=tuple(fixes), **fields)
+    reqs = need(d, "requires", where)
+    if not (isinstance(reqs, list) and reqs):
+        raise BoardError(f"{where}: requires must list the board.toml values the decision sets")
+    scopes = d.get("scopes", [])
+    if not (isinstance(scopes, list) and all(isinstance(s, str) for s in scopes)):
+        raise BoardError(f"{where}: scopes must be a list of aggressor names")
+    approval = tuple(str(need(d, k, where)).strip() for k in ("approved_by", "approved_on"))
+    if bool(approval[0]) != bool(approval[1]):
+        raise BoardError(f"{where}: approved_by and approved_on are set together or both left empty")
+    if approval[1] and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", approval[1]):
+        raise BoardError(f"{where}: approved_on must be a date YYYY-MM-DD, got {approval[1]!r}")
+    return Decision(requires=tuple(parse_requirement(r, f"{where}.requires[{i}]", raw) for i, r in enumerate(reqs)),
+                    scopes=tuple(scopes), approved_by=approval[0], approved_on=approval[1], **fields)
+
+
+def check_scoping(states: dict[str, State], aggressors: tuple[Aggressor, ...], decisions: dict[str, Decision],
+                  mixers: tuple[Mixer, ...]) -> None:
+    """A signal may live only where the radio does not receive only when a decision names it in `scopes`.
+    Otherwise moving any aggressor into such a state would silence its findings."""
+    for st in states.values():
+        if not st.receive and st.decision not in decisions:
+            raise BoardError(f"operating_state {st.id}: names decision {st.decision!r}, which is not declared")
+    by_name = {a.name: a for a in aggressors}
+
+    def silent(states_: frozenset[str]) -> bool:
+        return not any(states[s].receive for s in states_)
+
+    def scoped(a: Aggressor) -> bool:
+        return all(a.name in decisions[states[s].decision].scopes for s in a.states)
+
+    for d in decisions.values():
+        for name in d.scopes:
+            a = by_name.get(name)
+            if a is None or not silent(a.states) or not scoped(a):
+                raise BoardError(f"decision {d.id}: scopes {name!r}, which is not an aggressor living only in states "
+                                 f"without receive whose decision is {d.id}")
+    for a in aggressors:
+        if silent(a.states) and not scoped(a):
+            raise BoardError(f"aggressor {a.name}: lives only in states without receive ({', '.join(sorted(a.states))}) "
+                             "but the decision those states name does not list it in scopes")
+    for x in mixers:
+        for i, p in enumerate(x.inputs):
+            for q in x.inputs[i + 1:]:
+                a, b = by_name[p.aggressor], by_name[q.aggressor]
+                shared = a.states & b.states
+                if shared and silent(shared) and not (silent(a.states) or silent(b.states)):
+                    raise BoardError(f"mixer {x.id}: {a.name} and {b.name} share only states without receive "
+                                     f"({', '.join(sorted(shared))}), and no decision scopes either")
 
 
 def noise_threshold(nf: Iv, protection: Iv, bw: float) -> Iv:
@@ -484,7 +633,7 @@ def parse_windows(raw: dict) -> tuple[Window, ...]:
                 center=Iv(f - swing, f, f + swing), half_width=bw / 2 + swing, bw=bw,
                 threshold=noise_threshold(nf, protection, bw),
                 if_hz=parse_iv(need(mode, "if_hz", where), f"{where}.if_hz"),
-                selectivity=parse_table(need(mode, "selectivity", where), f"{where}.selectivity")))
+                selectivity=parse_table(need(mode, "selectivity", where), f"{where}.selectivity", rejection=True)))
     return tuple(windows)
 
 
@@ -508,24 +657,37 @@ def parse_board(raw: dict) -> Board:
     names = [a.name for a in aggressors]
     if len(set(names)) != len(names):
         raise BoardError(f"aggressor names must be unique: {names}")
-    mixers = tuple(parse_mixer(d, aggressors) for d in raw.get("mixer", []))
+    mixers = tuple(parse_mixer(d, aggressors) for d in need(raw, "mixer", "board"))
+    if not mixers:
+        raise BoardError("board: declare at least one [[mixer]] (the LNA always is one), or no mixing is checked")
     if len({m.id for m in mixers}) != len(mixers):
         raise BoardError("mixer ids must be unique")
+    decisions = [parse_decision(d, raw) for d in raw.get("decision", [])]
+    if len({d.id for d in decisions}) != len(decisions):
+        raise BoardError("decision ids must be unique")
+    decisions = {d.id: d for d in decisions}
+    check_scoping(states, aggressors, decisions, mixers)
+    image_rejection = parse_iv(need(rej, "image_rejection_db", "rejection"), "rejection.image_rejection_db")
+    if image_rejection.lo < 0:
+        raise BoardError("rejection.image_rejection_db: rejection must not be negative")
     span = tuple(float(x) for x in need(an, "span_hz", "analysis"))
+    headroom = need(an, "coherent_headroom_db", "analysis")
+    if not (isinstance(headroom, (int, float)) and headroom >= 0):
+        raise BoardError("analysis.coherent_headroom_db must be a number >= 0")
     return Board(
         raw=raw, span=span, inband=tuple(float(x) for x in need(an, "inband_hz", "analysis")),
         aggressors=aggressors, windows=parse_windows(raw),
-        saw=parse_table(need(rej, "saw", "rejection"), "rejection.saw"),
-        image_rejection=parse_iv(need(rej, "image_rejection_db", "rejection"), "rejection.image_rejection_db"),
-        mixers=mixers, states=states, decisions=tuple(parse_decision(d, raw) for d in raw.get("decision", [])),
+        saw=parse_table(need(rej, "saw", "rejection"), "rejection.saw", rejection=True),
+        image_rejection=image_rejection, mixers=mixers, states=states, decisions=decisions,
         tx_power=parse_iv(need(tx, "power_dbm", "tx"), "tx.power_dbm"),
         tx_channels=tuple((c["id"], float(c["freq_hz"])) for c in need(tx, "channel", "tx")),
         tx_max_harmonic=int(need(tx, "max_harmonic", "tx")),
         tx_limit=parse_iv(need(tx, "limit_dbc", "tx"), "tx.limit_dbc"),
-        tx_raw=parse_table(need(tx, "raw_harmonic_dbc", "tx"), "tx.raw_harmonic_dbc"),
-        tx_lpf=parse_table(need(tx, "lpf_rejection_db", "tx"), "tx.lpf_rejection_db"),
+        tx_raw=parse_table(need(tx, "raw_harmonic_dbc", "tx"), "tx.raw_harmonic_dbc", rejection=False),
+        tx_lpf=parse_table(need(tx, "lpf_rejection_db", "tx"), "tx.lpf_rejection_db", rejection=True),
         tcxo_ppm=parse_iv(need(raw["receiver"], "tcxo_ppm", "receiver"), "receiver.tcxo_ppm"),
-        bands=tuple(parse_band(d, i) for i, d in enumerate(raw.get("band", []))), assumptions=tuple(an.get("assumptions", [])))
+        bands=tuple(parse_band(d, i) for i, d in enumerate(raw.get("band", []))), assumptions=tuple(an.get("assumptions", [])),
+        coherent_headroom=headroom)
 
 
 def load_toml(path: Path) -> dict:
@@ -598,14 +760,14 @@ def pinned(a: Line, n: int) -> bool:
 def line_products(a: Line, board: Board) -> list[Product]:
     lo, hi = board.span
     n_lo = max(1, math.ceil(lo / a.f0.hi))
-    n_hi = min(a.max_harmonic, math.floor(hi / a.f0.lo))
+    n_hi = math.floor(hi / a.f0.lo)
     out = []
     for n in range(n_lo, n_hi + 1):
         f = scale(a.f0, n)
         if intersects(f, lo, hi):
             fc = clip(f, board.span)
             level = harmonic_level(a, n, fc)
-            if level.hi - a.isolation.lo >= board.cutoff:
+            if level.hi - a.isolation.lo >= board.prune_floor:
                 out.append(Product(f"{a.name}*{n}", fc, level, False, (a.name,), a.isolation, pinned(a, n), a.states))
     return out
 
@@ -665,10 +827,11 @@ def arrival(a: Line, inp: MixerInput) -> Arrival:
     return at
 
 
-def harmonic_limit(bound: Callable[[int], float], max_harmonic: int, floor: float) -> int:
-    """Highest n whose products can reach the floor. Harmonic levels fall with n, so stop at the first miss."""
+def harmonic_limit(bound: Callable[[int], float], floor: float) -> int:
+    """Highest n whose products can reach the floor. The trapezoid envelope falls with n, so stop at the first miss.
+    Nothing above it can pass the floor, so this is the whole search, not a cut."""
     n = 0
-    while n < max_harmonic and bound(n + 1) >= floor:
+    while bound(n + 1) >= floor:
         n += 1
     return n
 
@@ -687,7 +850,7 @@ def mixer_products(x: Mixer, board: Board) -> list[Product]:
     """Products m*fa +- k*fb of every pair of inputs that coexist in an operating state, made in mixer x."""
     lines = board.by_name
     inputs = [(lines[i.aggressor], i) for i in x.inputs if lines[i.aggressor].enabled]
-    floor = board.cutoff + x.output_isolation.lo
+    floor = board.prune_floor + x.output_isolation.lo
     out = []
     for i, (a, ia) in enumerate(inputs):
         for b, ib in inputs[i + 1:]:
@@ -695,8 +858,8 @@ def mixer_products(x: Mixer, board: Board) -> list[Product]:
             if not states:
                 continue
             arr_a, arr_b = arrival(a, ia), arrival(b, ib)
-            m_max = harmonic_limit(lambda n: x.law.bound(arr_a, n, arr_b), a.max_harmonic, floor)
-            k_max = harmonic_limit(lambda n: x.law.bound(arr_b, n, arr_a), b.max_harmonic, floor)
+            m_max = harmonic_limit(lambda n: x.law.bound(arr_a, n, arr_b), floor)
+            k_max = harmonic_limit(lambda n: x.law.bound(arr_b, n, arr_a), floor)
             for m in range(1, m_max + 1):
                 for k, sign, f in mixing_terms(a.f0, m, b.f0, k_max, board.span):
                     level = x.law.level(arr_a, m, arr_b, k)
@@ -768,6 +931,53 @@ def rx_findings(board: Board) -> list[Finding]:
     return [finding(p, w, board, memo) for p in products(board) for w in board.windows]
 
 
+def at_lna(f: Finding) -> Iv:
+    """Power that reaches the receiver after isolation and rejection, dBm, recovered from the margin."""
+    thr = f.window.threshold
+    return Iv(thr.hi - f.margin.hi, thr.typ - f.margin.typ, thr.lo - f.margin.lo)
+
+
+def power_sum(dbms, coherent: bool) -> float:
+    k = 20 if coherent else 10
+    return k * math.log10(sum(10 ** (p / k) for p in dbms))
+
+
+def coincident(members: list[Finding]) -> Coincident:
+    thr, levels = members[0].window.threshold, [at_lna(f) for f in members]
+    margin = Iv(thr.lo - power_sum((p.hi for p in levels), coherent=True),
+                thr.typ - power_sum((p.typ for p in levels), coherent=False),
+                thr.hi - power_sum((p.lo for p in levels), coherent=False))
+    freq = Iv(min(f.product.freq.lo for f in members), members[0].product.freq.typ,
+              max(f.product.freq.hi for f in members))
+    return Coincident(members[0].window, freq, tuple(members), margin, status_of(margin))
+
+
+COINCIDENT_HZ = 1.0
+
+
+def verdicts(findings: list[Finding]) -> list[Verdict]:
+    """The units that get a status. Pinned receive products in one window whose typical frequencies agree to
+    COINCIDENT_HZ sit on one line and are judged together (their intervals hold their typicals, so they overlap).
+    Every other finding stands alone: an unpinned product has no fixed phase to anything."""
+    pools: dict[str, list[Finding]] = {}
+    out: list[Verdict] = []
+    for f in findings:
+        if f.receive and f.product.pinned and not f.product.psd:
+            pools.setdefault(f.window.id, []).append(f)
+        else:
+            out.append(f)
+    for pool in pools.values():
+        pool.sort(key=lambda f: f.product.freq.typ)
+        group = [pool[0]]
+        for f in pool[1:] + [None]:
+            if f is not None and f.product.freq.typ - group[0].product.freq.typ <= COINCIDENT_HZ:
+                group.append(f)
+                continue
+            out.append(group[0] if len(group) == 1 else coincident(group))
+            group = [f]
+    return out
+
+
 def bands_at(f: Iv, board: Board) -> tuple[dict, ...]:
     return tuple(b for b in board.bands if f.lo <= b["hi_hz"] and f.hi >= b["lo_hz"])
 
@@ -794,10 +1004,12 @@ def canonical_hash(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def fingerprint(board: Board, f: Finding | TxFinding) -> str:
+def fingerprint(board: Board, f: Verdict | TxFinding) -> str:
     raw = board.raw
     if isinstance(f, TxFinding):
         return canonical_hash({"tx": raw["tx"], "receiver.tcxo_ppm": raw["receiver"]["tcxo_ppm"]})
+    if isinstance(f, Coincident):
+        return canonical_hash(sorted(fingerprint(board, m) for m in f.members))
     by_name = {a["name"]: a for a in raw["aggressor"]}
     return canonical_hash({
         "aggressors": [by_name[n] for n in sorted(f.product.sources)],
@@ -828,14 +1040,18 @@ def parse_exceptions(raw: dict) -> list[dict]:
     return out
 
 
-def check(board: Board, exceptions: list[dict], findings) -> list[str]:
-    """Reasons the board is blocked. Empty means it passes."""
-    findings = [f for f in findings if not isinstance(f, Finding) or f.receive]
+def check(board: Board, exceptions: list[dict], findings: list[Finding], txs: list[TxFinding]) -> list[str]:
+    """Reasons the board is blocked. Empty means it passes. Receive findings are judged as verdicts here, so no
+    caller can skip the coincident-line sums."""
+    findings = [u for u in verdicts(findings) if u.receive] + txs
     by_key = {(e["check"], e["target"]): e for e in exceptions}
     status = {(f.check, f.target): f.status for f in findings}
+    on_line = {(m.check, m.target): u.target for u in findings if isinstance(u, Coincident) for m in u.members}
     problems = []
     for key in by_key:
-        if key not in status:
+        if key in on_line:
+            problems.append(f"{key[0]} {key[1]}: stale exception, the product is judged on {on_line[key]}")
+        elif key not in status:
             problems.append(f"{key[0]} {key[1]}: stale exception, the target matches no finding")
         elif status[key] != "FAIL":
             problems.append(f"{key[0]} {key[1]}: stale exception, the finding is now {status[key]}")
@@ -869,45 +1085,60 @@ def worst_status(items) -> str:
     return max((i.status for i in items), key=STATUS_ORDER.__getitem__, default="PASS")
 
 
-def summarize(board: Board, findings: list[Finding]):
-    """Per aggressor: (aggressor, receive findings, scoped findings). None when disabled."""
-    rows = []
-    for a in board.aggressors:
-        mine = [f for f in findings if a.name in f.product.sources]
-        if not a.enabled:
-            rows.append((a, None, None))
-        else:
-            rows.append((a, [f for f in mine if f.receive], [f for f in mine if not f.receive]))
-    return rows
+@dataclass(frozen=True)
+class Summary:
+    """One aggressor's row: its findings, and the verdict units that decide its status."""
+    aggressor: Aggressor
+    findings: list[Finding]
+    units: list[Verdict]
+
+    @property
+    def receive(self) -> bool:
+        return any(u.receive for u in self.units)
+
+    @property
+    def status(self) -> str:
+        if not self.aggressor.enabled:
+            return "disabled"
+        if self.units and not self.receive:
+            return "SCOPED"
+        return worst_status(u for u in self.units if u.receive)
 
 
-def scoped_states(board: Board, fs: list[Finding]) -> str:
+def summarize(board: Board, findings: list[Finding], units: list[Verdict]) -> list[Summary]:
+    return [Summary(a, [f for f in findings if a.name in f.product.sources],
+                    [u for u in units if a.name in u.sources]) for a in board.aggressors]
+
+
+def scoped_states(fs: list[Finding]) -> str:
     return ", ".join(sorted({s for f in fs for s in f.product.states}))
 
 
-def aggressor_table(board: Board, findings: list[Finding]) -> list[str]:
-    out = ["| Aggressor | Part | Products listed | Worst product [where made] (window) | Nearest to the channel | Required isolation worst / typ | Budget lo / typ | Margin worst / typ | Status |",
+def aggressor_table(board: Board, findings: list[Finding], units: list[Verdict]) -> list[str]:
+    out = ["| Aggressor | Part | Products listed | Worst verdict [where made] (window) | Nearest to the channel | Required isolation worst / typ | Budget lo / typ | Margin worst / typ | Status |",
            "|---|---|---|---|---|---|---|---|---|"]
-    for a, rx, scoped in summarize(board, findings):
+    for s in summarize(board, findings, units):
+        a = s.aggressor
         part = a.part + (" (disabled)" if not a.enabled else "")
         budget = f"{num(a.isolation.lo)} / {num(a.isolation.typ)} dB"
-        if rx is None:
+        if not a.enabled:
             out.append(f"| {a.name} | {part} | not evaluated | | | | {budget} | | disabled |")
             continue
-        mine = rx or scoped
-        if not mine:
+        if not s.findings:
             out.append(f"| {a.name} | {part} | 0 | none can reach the threshold | | none | {budget} | | {ICON['PASS']} PASS |")
             continue
-        w = min(mine, key=lambda f: f.margin.lo)
+        judged = [u for u in s.units if u.receive] or s.units
+        w = min(judged, key=lambda u: u.margin.lo)
+        mine = [f for f in s.findings if f.receive] or s.findings
         near = min(mine, key=lambda f: (f.offset.typ, -f.level.typ))
-        status = worst_status(mine)
-        cell = (f"{ICON[status]} {status}" if rx else
-                f"{ICON['SCOPED']} {scoped_states(board, scoped)} only, no receive (would be {status})")
+        status = worst_status(judged)
+        cell = (f"{ICON[status]} {status}" if s.receive else
+                f"{ICON['SCOPED']} {scoped_states(s.findings)} only, no receive (would be {status})")
         out.append(
-            f"| {a.name} | {part} | {len({f.product.id for f in mine})} | {w.product.id} ({w.window.id}) | "
+            f"| {a.name} | {part} | {len({f.product.id for f in mine})} | {w.label} ({w.window.id}) | "
             f"{near.product.id} at {f_range(near.product.freq)} MHz, {near.offset.typ / 1e3:.0f} kHz | "
-            f"{num(w.required.hi)} / {num(max(f.required.typ for f in mine))} dB | {budget} | "
-            f"{num(w.margin.lo)} / {num(min(f.margin.typ for f in mine))} dB | {cell} |")
+            f"{num(max(f.required.hi for f in mine))} / {num(max(f.required.typ for f in mine))} dB | {budget} | "
+            f"{num(w.margin.lo)} / {num(min(u.margin.typ for u in judged))} dB | {cell} |")
     return out
 
 
@@ -944,7 +1175,7 @@ def inband_rows(board: Board, findings: list[Finding]):
 def inband_table(board: Board, findings: list[Finding]) -> list[str]:
     channels = [c["id"] for c in board.raw["channel"]]
     out = ["| Product [where made] | Frequency MHz | Level where made dBm typ / worst | Isolation to LNA lo dB | "
-           + " | ".join(f"Offset to {c} kHz typ (nearest)" for c in channels) + " | Worst margin dB | Status |",
+           + " | ".join(f"Offset to {c} kHz typ (nearest)" for c in channels) + " | Worst margin alone dB | Status alone |",
            "|---|---|---|---|" + "---|" * len(channels) + "---|---|"]
     for label, fs in inband_rows(board, findings):
         flo = min(f.product.freq.lo for f in fs)
@@ -959,10 +1190,62 @@ def inband_table(board: Board, findings: list[Finding]) -> list[str]:
         freq = mhz(fs[0].product.freq.typ) if fhi - flo < 1e3 else f"{mhz(flo)}..{mhz(fhi)}"
         status = worst_status(fs)
         cell = (f"{ICON[status]} {status}" if fs[0].receive else
-                f"{ICON['SCOPED']} {scoped_states(board, fs)} only (would be {status})")
+                f"{ICON['SCOPED']} {scoped_states(fs)} only (would be {status})")
         out.append(f"| {label} | {freq} | {level} | {num(w.product.isolation.lo)} | " + " | ".join(offs)
                    + f" | {num(w.margin.lo)} | {cell} |")
     return out
+
+
+TOP_CONTRIBUTORS = 3
+
+
+def coincident_table(board: Board, units: list[Verdict]) -> list[str]:
+    """One row per coincident line that lands in band or is not PASS; the rest are counted."""
+    groups = [u for u in units if isinstance(u, Coincident)]
+    shown = sorted((g for g in groups if intersects(g.freq, *board.inband) or g.status != "PASS"),
+                   key=lambda g: (g.window.id, g.freq.typ))
+    out = [f"{len(groups)} lines carry more than one pinned product. The {len(shown)} in "
+           f"{mhz(board.inband[0])}..{mhz(board.inband[1])} MHz or not PASS are listed; the others PASS.", "",
+           "| Line MHz | Window | Products | Top contributors, worst dBm at the receiver | Loudest alone worst margin dB | "
+           "Combined worst margin dB (voltage sum) | Combined typ margin dB (power sum) | Status |",
+           "|---|---|---|---|---|---|---|---|"]
+    for g in shown:
+        top = sorted(g.members, key=lambda f: -at_lna(f).hi)[:TOP_CONTRIBUTORS]
+        names = "; ".join(f"{f.product.id} {num(at_lna(f).hi)}" for f in top)
+        out.append(f"| {mhz(g.freq.typ)} | {g.window.id} | {len(g.members)} | {names} | "
+                   f"{num(min(f.margin.lo for f in g.members))} | {num(g.margin.lo)} | {num(g.margin.typ)} | "
+                   f"{ICON[g.status]} {g.status} |")
+    return out
+
+
+def scoped_by(d: Decision, findings: list[Finding]) -> list[Finding]:
+    return [f for f in findings if not f.receive and set(f.product.sources) & set(d.scopes)]
+
+
+def pending(board: Board, findings: list[Finding]) -> list[str]:
+    """Decisions nobody has approved yet. A scoping decision lists the findings it keeps from blocking."""
+    out = []
+    for d in board.decisions.values():
+        if d.approved:
+            continue
+        line = f"{d.id}: {d.statement}"
+        if d.scopes:
+            fs = scoped_by(d, findings)
+            counts = ", ".join(f"{sum(f.status == s for f in fs)} {s}" for s in ("FAIL", "AT RISK", "PASS"))
+            worst = sorted(fs, key=lambda f: f.margin.typ)[:TOP_CONTRIBUTORS]
+            line += (f" Scopes {', '.join(d.scopes)} to states without receive: {len(fs)} findings ({counts}). "
+                     f"Worst: {'; '.join(f'{f.target} typ margin {num(f.margin.typ)} dB' for f in worst)}.")
+        out.append(line)
+    return out
+
+
+def pending_section(board: Board, findings: list[Finding]) -> list[str]:
+    lines = pending(board, findings)
+    if not lines:
+        return []
+    return ["### Pending approval (review, not blocking)", "",
+            "Nobody has approved these decisions yet (approved_by is empty). Agents never fill it in. They do not "
+            "block CI.", "", *[f"- {p}" for p in lines], ""]
 
 
 def blocking_section(problems: list[str]) -> list[str]:
@@ -987,13 +1270,17 @@ def window_table(board: Board) -> list[str]:
 
 def decision_section(board: Board) -> list[str]:
     out = ["## Design decisions", "",
-           "The schematic and the firmware must follow these. Each one sets the board.toml fields listed under Fixes, "
-           "so changing one of them re-runs this check in CI.", "",
-           "| ID | Decision | Why | Source | Fixes | Guard |", "|---|---|---|---|---|---|"]
-    out += [f"| {d.id} | {d.statement} | {d.why} | {d.source} | {', '.join(f'`{x}`' for x in d.fixes)} | {d.guard} |"
-            for d in board.decisions]
-    out += ["", "| Operating state | Radio receives | Description | Reason |", "|---|---|---|---|"]
-    out += [f"| {st.id} | {'yes' if st.receive else 'no'} | {st.description} | {st.reason} |"
+           "The schematic and the firmware must follow these. Each one lists the board.toml values it requires. "
+           "The check refuses to parse the board when a required value differs, so changing one means changing the "
+           "decision with it.", "",
+           "| ID | Decision | Why | Source | Requires | Scopes | Guard | Approved |", "|---|---|---|---|---|---|---|---|"]
+    for d in board.decisions.values():
+        reqs = "; ".join(f"`{r.path}` {r.op} `{r.value}`" for r in d.requires)
+        approved = f"{d.approved_by}, {d.approved_on}" if d.approved else "pending"
+        out.append(f"| {d.id} | {d.statement} | {d.why} | {d.source} | {reqs} | {', '.join(d.scopes)} | {d.guard} | "
+                   f"{approved} |")
+    out += ["", "| Operating state | Radio receives | Description | Reason | Decision |", "|---|---|---|---|---|"]
+    out += [f"| {st.id} | {'yes' if st.receive else 'no'} | {st.description} | {st.reason} | {st.decision} |"
             for st in board.states.values()]
     return out + [""]
 
@@ -1077,37 +1364,44 @@ def estimates(board: Board):
     return rows
 
 
-def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding], problems: list[str]) -> str:
-    rx = [f for f in findings if f.receive]
-    agg_status = [worst_status(r) for _, r, _ in summarize(board, findings) if r]
+def render_markdown(board: Board, findings: list[Finding], units: list[Verdict], txs: list[TxFinding],
+                    problems: list[str]) -> str:
+    rx = [u for u in units if u.receive]
+    agg_status = [s.status for s in summarize(board, findings, units)]
 
     def count(xs, s):
         return sum(1 for x in xs if x == s)
 
     tx_status = [t.status for t in txs]
-    n_fail = count([f.status for f in rx], "FAIL")
+    n_lines = sum(isinstance(u, Coincident) for u in rx)
     lines = [
         "# Frequency plan check (ticket #16)",
         "",
         f"Aggressors: {ICON['PASS']} {count(agg_status, 'PASS')} {ICON['AT RISK']} {count(agg_status, 'AT RISK')} "
-        f"{ICON['FAIL']} {count(agg_status, 'FAIL')}. TX harmonics: {ICON['PASS']} {count(tx_status, 'PASS')} "
-        f"{ICON['AT RISK']} {count(tx_status, 'AT RISK')} {ICON['FAIL']} {count(tx_status, 'FAIL')}. "
-        f"Receive findings (product x window): {len(rx)}, {n_fail} FAIL. "
-        f"Findings in states without receive: {len(findings) - len(rx)}, not blocking. "
+        f"{ICON['FAIL']} {count(agg_status, 'FAIL')} {ICON['SCOPED']} {count(agg_status, 'SCOPED')} scoped to states "
+        f"without receive, {count(agg_status, 'disabled')} disabled. TX harmonics: {ICON['PASS']} "
+        f"{count(tx_status, 'PASS')} {ICON['AT RISK']} {count(tx_status, 'AT RISK')} {ICON['FAIL']} "
+        f"{count(tx_status, 'FAIL')}. Receive verdicts: {len(rx)} ({n_lines} coincident lines, the rest single "
+        f"products), {count([u.status for u in rx], 'FAIL')} FAIL, {count([u.status for u in rx], 'AT RISK')} AT RISK. "
+        f"Findings in states without receive: {sum(not f.receive for f in findings)}, not blocking. "
+        f"Decisions pending approval: {len(pending(board, findings))}. "
         f"CI check: {'blocked, ' + str(len(problems)) + ' unexcepted' if problems else 'passes'}.",
         "",
         "Generated by `freqplan.py` from `board.toml`. Do not edit by hand.",
         "",
         *decision_section(board),
+        *pending_section(board, findings),
         "## 1. What the layout needs, per aggressor",
         "",
         "Required isolation is the coupling loss from the source to the LNA input that keeps the worst product "
         f"{board.raw['receiver']['protection_db']['iv'][1]:g} dB under the noise floor. Budget is the declared layout "
-        "isolation. Margin = budget - required. For a mixing product the budget that applies is the output isolation "
-        "of the element that made it (section 2). Products that cannot reach the lowest threshold in their worst "
-        f"corner ({num(board.cutoff)} dBm at the LNA input) pass everywhere and are not listed.",
+        "isolation. For a mixing product the budget that applies is the output isolation of the element that made it "
+        "(section 2). Margin and status come from the worst verdict the aggressor takes part in: a single product, or "
+        "a coincident line where several pinned products add (section 3). Products are searched down to "
+        f"{num(board.prune_floor)} dBm at the LNA input in their worst corner, {num(board.coherent_headroom)} dB below "
+        f"the lowest threshold ({num(board.cutoff)} dBm), so weak products that add on a line still count.",
         "",
-        *aggressor_table(board, findings),
+        *aggressor_table(board, findings, units),
         "",
         *mixer_section(board, findings),
         f"## 3. Products landing in {mhz(board.inband[0])}..{mhz(board.inband[1])} MHz",
@@ -1119,6 +1413,14 @@ def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding],
         "products, is one row.",
         "",
         *inband_table(board, findings),
+        "",
+        "### Coincident lines",
+        "",
+        "Pinned products whose typical frequencies agree to 1 Hz and whose intervals overlap come from the same "
+        "crystals, so they add on one line. The worst corner adds their voltages in phase. The typical case adds their "
+        "powers. Unpinned products stand alone. The status here replaces the members' own status.",
+        "",
+        *coincident_table(board, units),
         "",
         *blocking_section(problems),
         "## 4. TX harmonics",
@@ -1137,12 +1439,16 @@ def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding],
     return "\n".join(lines)
 
 
-def to_json(board: Board, findings: list[Finding], txs: list[TxFinding], problems: list[str]) -> str:
+def to_json(board: Board, findings: list[Finding], units: list[Verdict], txs: list[TxFinding],
+            problems: list[str]) -> str:
     def iv(i: Iv) -> list[float]:
         return [i.lo, i.typ, i.hi]
 
     return json.dumps({
         "problems": problems,
+        "pending": pending(board, findings),
+        "lines": [{"target": u.target, "freq_hz": iv(u.freq), "members": [f.product.id for f in u.members],
+                   "margin_db": iv(u.margin), "status": u.status} for u in units if isinstance(u, Coincident)],
         "rx": [{"product": f.product.id, "window": f.window.id, "sources": f.product.sources, "mixer": f.product.mixer,
                 "receive": f.receive, "freq_hz": iv(f.product.freq),
                 "level_dbm": iv(f.level), "offset_hz": iv(f.offset), "rejection_db": iv(f.rejection),
@@ -1157,18 +1463,25 @@ SVG_COLORS = {"PASS": "#2e7d32", "AT RISK": "#c77700", "FAIL": "#c62828", "SCOPE
 SVG_LABELS = {"PASS": "PASS", "AT RISK": "AT RISK", "FAIL": "FAIL", "SCOPED": "no receive"}
 
 
-def render_svg(board: Board, findings: list[Finding]) -> str:
+def render_svg(board: Board, findings: list[Finding], units: list[Verdict]) -> str:
     """Narrow products are stems. A product wider than WIDE_PX pixels (an SMPS comb with an uncertain f_sw) joins one
-    range bar per source, drawn at the loudest of its products."""
+    range bar per source, drawn at the loudest of its products. A coincident line is one stem at its in-phase sum."""
     W, H, L, R, T, B, WIDE_PX = 900, 440, 64, 16, 40, 48, 3
     lo, hi = board.span
     def x(f: float) -> float:
         return L + (f - lo) / (hi - lo) * (W - L - R)
 
+    lines = [u for u in units if isinstance(u, Coincident)]
+    on_a_line = {(f.product.id, f.window.id) for g in lines for f in g.members}
     per_product: dict[str, list[Finding]] = {}
     for f in findings:
-        per_product.setdefault(f.product.id, []).append(f)
+        if (f.product.id, f.window.id) not in on_a_line:
+            per_product.setdefault(f.product.id, []).append(f)
     stems: dict[tuple[int, str], float] = {}
+    for g in lines:
+        key = (round(x(g.freq.typ)), g.status)
+        y_sum = power_sum((f.level.hi - f.product.isolation.lo for f in g.members), coherent=True)
+        stems[key] = max(stems.get(key, -1e9), y_sum)
     bars: dict[tuple[str, ...], list] = {}
     for fs in per_product.values():
         p, status = fs[0].product, worst_status(fs) if fs[0].receive else "SCOPED"
@@ -1220,7 +1533,8 @@ def run(board_path: Path, exceptions_path: Path):
     board = parse_board(load_toml(board_path))
     exceptions = parse_exceptions(load_toml(exceptions_path)) if exceptions_path.exists() else []
     findings, txs = rx_findings(board), tx_findings(board)
-    return board, findings, txs, check(board, exceptions, findings + txs)
+    units = verdicts(findings)
+    return board, findings, units, txs, check(board, exceptions, findings, txs)
 
 
 def main(argv=None) -> int:
@@ -1232,18 +1546,24 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="store_true", help="exit 1 if any FAIL lacks a valid exception")
     args = ap.parse_args(argv)
     try:
-        board, findings, txs, problems = run(args.board, args.exceptions)
+        board, findings, units, txs, problems = run(args.board, args.exceptions)
     except BoardError as e:
         print(f"board error: {e}", file=sys.stderr)
         return 2
     if args.svg:
-        args.svg.write_text(render_svg(board, findings))
+        args.svg.write_text(render_svg(board, findings, units))
     if args.check:
         for p in problems:
             print(p)
+        waiting = pending(board, findings)
+        if waiting:
+            print("Pending approval (review, not blocking):")
+            for p in waiting:
+                print(f"  {p}")
         print(f"freqplan --check: {'FAIL, ' + str(len(problems)) + ' blocking' if problems else 'ok'}")
         return 1 if problems else 0
-    print(to_json(board, findings, txs, problems) if args.json else render_markdown(board, findings, txs, problems), end="")
+    out = (to_json if args.json else render_markdown)(board, findings, units, txs, problems)
+    print(out, end="")
     return 0
 
 
