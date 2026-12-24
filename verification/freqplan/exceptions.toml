@@ -1,0 +1,12 @@
+# Approved exceptions to the frequency plan check. One check ID and one target per entry.
+#
+# [[exception]]
+# check = "FP-RX"                          # FP-RX receive spur, FP-TX transmit harmonic
+# target = "xtal_mcu*36@437.400/SF8-BW125" # FP-RX: product id @ window id; FP-TX: harmonic id such as "437.400*2"
+# reason = "Why this FAIL is acceptable"
+# approver = "Name of the person who approved it"
+# date = "2026-12-22"
+# fingerprint = "sha256 printed by freqplan.py --check for this target"
+#
+# The fingerprint covers every declaration the finding depends on. When any of them changes, the exception
+# stops matching and --check fails again until someone re-approves it. There is no time expiry.

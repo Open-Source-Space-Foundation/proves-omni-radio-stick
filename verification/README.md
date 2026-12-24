@@ -9,3 +9,5 @@ Run it with Python 3 (standard library only, about 10 s):
 `results.md` is the committed output. PASS means the worst case meets the limit. AT RISK means the typical case meets it and the worst case does not. FAIL means the typical case misses it.
 
 This script is the V0 baseline. The executable system model will replace it.
+
+`freqplan/` holds the frequency plan check for ticket #16. It finds the clock, switcher and Ethernet harmonics and mixing products near the receive channels, gives the layout isolation each source needs, and checks the TX harmonics. Its inputs live in `freqplan/board.toml`. CI runs it on every commit. See `freqplan/README.md`.

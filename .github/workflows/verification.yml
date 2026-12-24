@@ -1,0 +1,23 @@
+name: verification
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  immediate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Unit tests
+        run: python3 -m unittest discover -s verification/freqplan -v
+      - name: Frequency plan check
+        run: python3 verification/freqplan/freqplan.py --check
+      - name: Committed results match regenerated output
+        if: ${{ !cancelled() }}
+        run: |
+          python3 verification/freqplan/freqplan.py --svg verification/freqplan/spectrum.svg > verification/freqplan/results.md
+          git diff --exit-code -- verification/freqplan/results.md verification/freqplan/spectrum.svg
