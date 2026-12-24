@@ -19,15 +19,17 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SOURCE_PREFIXES = ("DS:", "EST:", "MEAS:", "SPEC:")
-STATUS_ORDER = {"PASS": 0, "AT RISK": 1, "FAIL": 2}
-ICON = {"PASS": "🟢", "AT RISK": "🟡", "FAIL": "🔴"}
+STATUS_ORDER = {"SCOPED": -1, "PASS": 0, "AT RISK": 1, "FAIL": 2}
+ICON = {"PASS": "🟢", "AT RISK": "🟡", "FAIL": "🔴", "SCOPED": "⚪"}
 COL = {"lo": 1, "typ": 2, "hi": 3}
 
 
@@ -73,13 +75,12 @@ class Line:
     duty: float
     rise: Iv
     max_harmonic: int
-    mix: bool
-    dies: tuple[str, ...]
     isolation: Iv
     measure: str
     part: str
     enabled: bool
     note: str
+    states: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -89,15 +90,89 @@ class Broadband:
     power_factor: Iv
     amplitude: Iv
     rise: Iv
-    dies: tuple[str, ...]
     isolation: Iv
     measure: str
     part: str
     enabled: bool
     note: str
+    states: frozenset[str]
 
 
 Aggressor = Line | Broadband
+
+
+@dataclass(frozen=True)
+class State:
+    id: str
+    receive: bool
+    description: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class MixerInput:
+    aggressor: str
+    injection: Iv | None  # None: arrives at the aggressor's own isolation budget
+
+
+Arrival = Callable[[int], Iv]  # harmonic number -> level arriving at the mixer, dBm
+
+
+@dataclass(frozen=True)
+class Switching:
+    """Hard-switched element: the product takes the weaker arriving harmonic minus a conversion loss."""
+    conversion_loss: Iv
+
+    def level(self, a: Arrival, m: int, b: Arrival, k: int) -> Iv:
+        return minus(min_iv([a(m), b(k)]), self.conversion_loss)
+
+    def bound(self, a: Arrival, n: int, b: Arrival) -> float:
+        return a(n).hi - self.conversion_loss.lo
+
+
+@dataclass(frozen=True)
+class Intercept:
+    """Weakly nonlinear amplifier: products from the input intercepts, P_im2 = Pa + Pb - IIP2,
+    P_im3 = 2 Pa + Pb - 2 IIP3."""
+    iip2: Iv
+    iip3: Iv
+
+    def level(self, a: Arrival, m: int, b: Arrival, k: int) -> Iv:
+        twice_iip3 = plus(self.iip3, self.iip3)
+        routes = [minus(plus(a(m), b(k)), self.iip2)]
+        if m % 2 == 0:
+            routes.append(minus(plus(plus(a(m // 2), a(m // 2)), b(k)), twice_iip3))
+        if k % 2 == 0:
+            routes.append(minus(plus(plus(b(k // 2), b(k // 2)), a(m)), twice_iip3))
+        return max_iv(routes)
+
+    def bound(self, a: Arrival, n: int, b: Arrival) -> float:
+        strongest_b = b(1).hi
+        return max(a(n).hi + strongest_b - self.iip2.lo,
+                   2 * a(math.ceil(n / 2)).hi + strongest_b - 2 * self.iip3.lo,
+                   a(n).hi + 2 * strongest_b - 2 * self.iip3.lo)
+
+
+Law = Switching | Intercept
+
+
+@dataclass(frozen=True)
+class Mixer:
+    id: str
+    description: str
+    law: Law
+    output_isolation: Iv
+    inputs: tuple[MixerInput, ...]
+
+
+@dataclass(frozen=True)
+class Decision:
+    id: str
+    statement: str
+    why: str
+    source: str
+    fixes: tuple[str, ...]
+    guard: str
 
 
 @dataclass(frozen=True)
@@ -111,7 +186,6 @@ class Window:
     threshold: Iv
     if_hz: Iv
     selectivity: Table
-    open: bool
 
 
 @dataclass(frozen=True)
@@ -123,6 +197,8 @@ class Product:
     sources: tuple[str, ...]
     isolation: Iv
     pinned: bool
+    states: frozenset[str]
+    mixer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -135,6 +211,7 @@ class Finding:
     margin: Iv
     required: Iv
     status: str
+    receive: bool
     check: str = "FP-RX"
 
     @property
@@ -170,7 +247,9 @@ class Board:
     windows: tuple[Window, ...]
     saw: Table
     image_rejection: Iv
-    conversion_loss: dict[str, Iv]
+    mixers: tuple[Mixer, ...]
+    states: dict[str, State]
+    decisions: tuple[Decision, ...]
     tx_power: Iv
     tx_channels: tuple[tuple[str, float], ...]
     tx_max_harmonic: int
@@ -180,6 +259,15 @@ class Board:
     tcxo_ppm: Iv
     bands: tuple[dict, ...]
     assumptions: tuple[str, ...]
+
+    @property
+    def by_name(self) -> dict[str, Aggressor]:
+        return {a.name: a for a in self.aggressors}
+
+    @property
+    def cutoff(self) -> float:
+        """The lowest receive threshold. A product below it at the LNA input in its worst corner passes everywhere."""
+        return min(w.threshold.lo for w in self.windows)
 
 
 # ---------------------------------------------------------------- parsing (the only validation boundary)
@@ -233,32 +321,46 @@ def parse_table(d, where: str) -> Table:
     return Table(pts, src, measure)
 
 
-def parse_dies(d: dict, where: str) -> tuple[str, ...]:
-    dies = need(d, "dies", where)
-    if not (isinstance(dies, list) and dies and all(isinstance(x, str) and x for x in dies)):
-        raise BoardError(f"{where}: dies must be a non-empty list of die names, got {dies!r}")
-    return tuple(dies)
+def parse_states(raw, where: str, declared: dict[str, State]) -> frozenset[str]:
+    if raw is None:
+        return frozenset(declared)
+    if not (isinstance(raw, list) and raw and all(x in declared for x in raw)):
+        raise BoardError(f"{where}: states must be a non-empty list of declared operating states {sorted(declared)}, got {raw!r}")
+    return frozenset(raw)
 
 
-def common(d: dict, where: str) -> dict:
+def check_allowed(d: dict, f0: Iv, where: str) -> None:
+    if "f_allowed_hz" not in d:
+        return
+    a = d["f_allowed_hz"]
+    parse_src(a, f"{where}.f_allowed_hz", "")
+    lo, hi = need(a, "range", f"{where}.f_allowed_hz")
+    if f0.lo < lo or f0.hi > hi:
+        raise BoardError(f"{where}: f0 {f0.lo / 1e6:g}..{f0.hi / 1e6:g} MHz is outside the allowed "
+                         f"{lo / 1e6:g}..{hi / 1e6:g} MHz ({a['src']})")
+
+
+def common(d: dict, where: str, states: dict[str, State]) -> dict:
     measure = need(d, "measure", where)
     return dict(name=d["name"], amplitude=parse_iv(need(d, "amplitude_v", where), f"{where}.amplitude_v", measure),
-                rise=parse_iv(need(d, "rise_s", where), f"{where}.rise_s", measure), dies=parse_dies(d, where),
+                rise=parse_iv(need(d, "rise_s", where), f"{where}.rise_s", measure),
                 isolation=parse_iv(need(d, "isolation_db", where), f"{where}.isolation_db", measure),
-                measure=measure, part=d.get("part", ""), enabled=bool(d.get("enabled", True)), note=d.get("note", ""))
+                measure=measure, part=d.get("part", ""), enabled=bool(d.get("enabled", True)), note=d.get("note", ""),
+                states=parse_states(d.get("states"), where, states))
 
 
-def parse_line(d: dict, where: str) -> Line:
-    c = common(d, where)
+def parse_line(d: dict, where: str, states: dict[str, State]) -> Line:
+    c = common(d, where, states)
     duty = float(need(d, "duty", where))
     if not 0 < duty < 1:
         raise BoardError(f"{where}: duty must be in (0, 1)")
-    return Line(f0=parse_iv(need(d, "f0_hz", where), f"{where}.f0_hz", c["measure"]), duty=duty,
-                max_harmonic=int(need(d, "max_harmonic", where)), mix=bool(d.get("mix", False)), **c)
+    f0 = parse_iv(need(d, "f0_hz", where), f"{where}.f0_hz", c["measure"])
+    check_allowed(d, f0, where)
+    return Line(f0=f0, duty=duty, max_harmonic=int(need(d, "max_harmonic", where)), **c)
 
 
-def parse_broadband(d: dict, where: str) -> Broadband:
-    c = common(d, where)
+def parse_broadband(d: dict, where: str, states: dict[str, State]) -> Broadband:
+    c = common(d, where, states)
     return Broadband(symbol_s=float(need(d, "symbol_s", where)),
                      power_factor=parse_iv(need(d, "power_factor", where), f"{where}.power_factor", c["measure"]), **c)
 
@@ -266,13 +368,88 @@ def parse_broadband(d: dict, where: str) -> Broadband:
 AGGRESSOR_KINDS = {"line": parse_line, "broadband": parse_broadband}
 
 
-def parse_aggressor(d: dict, i: int) -> Aggressor:
+def parse_aggressor(d: dict, i: int, states: dict[str, State]) -> Aggressor:
     where = f"aggressor[{i}] {d.get('name', '?')}"
     need(d, "name", where)
     kind = need(d, "kind", where)
     if kind not in AGGRESSOR_KINDS:
         raise BoardError(f"{where}: kind must be one of {sorted(AGGRESSOR_KINDS)}, got {kind!r}")
-    return AGGRESSOR_KINDS[kind](d, where)
+    return AGGRESSOR_KINDS[kind](d, where, states)
+
+
+def parse_state(d: dict) -> State:
+    where = f"operating_state {d.get('id', '?')}"
+    receive = need(d, "receive", where)
+    if not isinstance(receive, bool):
+        raise BoardError(f"{where}: receive must be true or false")
+    reason = str(d.get("reason", "")).strip()
+    if not receive and not reason:
+        raise BoardError(f"{where}: a state where the radio does not receive needs a reason")
+    return State(str(need(d, "id", where)), receive, str(need(d, "description", where)), reason)
+
+
+MIXER_LAWS = {
+    "switching": lambda d, w: Switching(parse_iv(need(d, "conversion_loss_db", w), f"{w}.conversion_loss_db")),
+    "intercept": lambda d, w: Intercept(parse_iv(need(d, "iip2_dbm", w), f"{w}.iip2_dbm"),
+                                        parse_iv(need(d, "iip3_dbm", w), f"{w}.iip3_dbm")),
+}
+
+
+def parse_mixer_input(d: dict, where: str, lines: dict[str, Line]) -> MixerInput:
+    name = need(d, "aggressor", where)
+    if name not in lines:
+        raise BoardError(f"{where}: aggressor {name!r} is not a declared line aggressor (broadband codes do not mix)")
+    return MixerInput(name, parse_iv(need(d, "injection_db", where), f"{where}.injection_db"))
+
+
+def parse_mixer(d: dict, aggressors: tuple[Aggressor, ...]) -> Mixer:
+    where = f"mixer {d.get('id', '?')}"
+    law = need(d, "law", where)
+    if law not in MIXER_LAWS:
+        raise BoardError(f"{where}: law must be one of {sorted(MIXER_LAWS)}, got {law!r}")
+    lines = {a.name: a for a in aggressors if isinstance(a, Line)}
+    raw_inputs = need(d, "inputs", where)
+    if raw_inputs == "all":
+        parse_src({"src": need(d, "injection_src", where), "measure": d.get("injection_measure", "")},
+                  f"{where}.injection_src", "")
+        inputs = tuple(MixerInput(n, None) for n in lines)
+    elif isinstance(raw_inputs, list) and raw_inputs:
+        inputs = tuple(parse_mixer_input(x, f"{where}.inputs[{i}]", lines) for i, x in enumerate(raw_inputs))
+    else:
+        raise BoardError(f"{where}: inputs must be a non-empty list or \"all\"")
+    names = [i.aggressor for i in inputs]
+    if len(set(names)) != len(names):
+        raise BoardError(f"{where}: an aggressor is listed twice in inputs")
+    return Mixer(str(need(d, "id", where)), str(need(d, "description", where)), MIXER_LAWS[law](d, where),
+                 parse_iv(need(d, "output_isolation_db", where), f"{where}.output_isolation_db"), inputs)
+
+
+def resolve(raw: dict, path: str):
+    """Follow a path like aggressor[spi_sx].f0_hz through the raw board, or raise."""
+    obj = raw
+    for key, sel in re.findall(r"([A-Za-z_0-9]+)(?:\[([^\]]*)\])?", path):
+        obj = obj[key] if isinstance(obj, dict) and key in obj else None
+        if sel and isinstance(obj, list):
+            obj = next((x for x in obj if sel in (x.get("name"), x.get("id"))), None)
+        if obj is None:
+            raise BoardError(f"path {path!r} does not resolve in the board file")
+    return obj
+
+
+def parse_decision(d: dict, raw: dict) -> Decision:
+    where = f"decision {d.get('id', '?')}"
+    fields = {k: str(need(d, k, where)).strip() for k in ("id", "statement", "why", "source", "guard")}
+    if not all(fields.values()):
+        raise BoardError(f"{where}: id, statement, why, source and guard must not be empty")
+    fixes = need(d, "fixes", where)
+    if not (isinstance(fixes, list) and fixes):
+        raise BoardError(f"{where}: fixes must list the board.toml fields the decision sets")
+    for f in fixes:
+        try:
+            resolve(raw, f)
+        except BoardError as e:
+            raise BoardError(f"{where}: {e}") from e
+    return Decision(fixes=tuple(fixes), **fields)
 
 
 def noise_threshold(nf: Iv, protection: Iv, bw: float) -> Iv:
@@ -300,8 +477,7 @@ def parse_windows(raw: dict) -> tuple[Window, ...]:
                 center=Iv(f - swing, f, f + swing), half_width=bw / 2 + swing, bw=bw,
                 threshold=noise_threshold(nf, protection, bw),
                 if_hz=parse_iv(need(mode, "if_hz", where), f"{where}.if_hz"),
-                selectivity=parse_table(need(mode, "selectivity", where), f"{where}.selectivity"),
-                open=bool(ch.get("open", False))))
+                selectivity=parse_table(need(mode, "selectivity", where), f"{where}.selectivity")))
     return tuple(windows)
 
 
@@ -314,26 +490,27 @@ def parse_band(d: dict, i: int) -> dict:
     return {"lo_hz": lo, "hi_hz": hi, "name": str(need(d, "name", where)), "safety": bool(need(d, "safety", where))}
 
 
-MIXING_CLASSES = ("same_die", "cross_chip")
-
-
 def parse_board(raw: dict) -> Board:
     an = need(raw, "analysis", "board")
     rej = need(raw, "rejection", "board")
-    mixing = need(raw, "mixing", "board")
     tx = need(raw, "tx", "board")
-    aggressors = tuple(parse_aggressor(d, i) for i, d in enumerate(need(raw, "aggressor", "board")))
+    states = {st.id: st for st in (parse_state(d) for d in need(raw, "operating_state", "board"))}
+    if not any(st.receive for st in states.values()):
+        raise BoardError("operating_state: at least one state must receive")
+    aggressors = tuple(parse_aggressor(d, i, states) for i, d in enumerate(need(raw, "aggressor", "board")))
     names = [a.name for a in aggressors]
     if len(set(names)) != len(names):
         raise BoardError(f"aggressor names must be unique: {names}")
+    mixers = tuple(parse_mixer(d, aggressors) for d in raw.get("mixer", []))
+    if len({m.id for m in mixers}) != len(mixers):
+        raise BoardError("mixer ids must be unique")
     span = tuple(float(x) for x in need(an, "span_hz", "analysis"))
     return Board(
         raw=raw, span=span, inband=tuple(float(x) for x in need(an, "inband_hz", "analysis")),
         aggressors=aggressors, windows=parse_windows(raw),
         saw=parse_table(need(rej, "saw", "rejection"), "rejection.saw"),
         image_rejection=parse_iv(need(rej, "image_rejection_db", "rejection"), "rejection.image_rejection_db"),
-        conversion_loss={k: parse_iv(need(need(mixing, "conversion_loss_db", "mixing"), k, "mixing.conversion_loss_db"),
-                                     f"mixing.conversion_loss_db.{k}") for k in MIXING_CLASSES},
+        mixers=mixers, states=states, decisions=tuple(parse_decision(d, raw) for d in raw.get("decision", [])),
         tx_power=parse_iv(need(tx, "power_dbm", "tx"), "tx.power_dbm"),
         tx_channels=tuple((c["id"], float(c["freq_hz"])) for c in need(tx, "channel", "tx")),
         tx_max_harmonic=int(need(tx, "max_harmonic", "tx")),
@@ -392,6 +569,20 @@ def min_iv(ivs) -> Iv:
     return Iv(min(i.lo for i in ivs), min(i.typ for i in ivs), min(i.hi for i in ivs))
 
 
+def max_iv(ivs) -> Iv:
+    ivs = list(ivs)
+    return Iv(max(i.lo for i in ivs), max(i.typ for i in ivs), max(i.hi for i in ivs))
+
+
+def plus(a: Iv, b: Iv) -> Iv:
+    return Iv(a.lo + b.lo, a.typ + b.typ, a.hi + b.hi)
+
+
+def minus(level: Iv, loss: Iv) -> Iv:
+    """A level minus a loss: the loudest corner takes the smallest loss."""
+    return Iv(level.lo - loss.hi, level.typ - loss.typ, level.hi - loss.lo)
+
+
 def pinned(a: Line, n: int) -> bool:
     """False when the tolerance lets harmonic n overlap its neighbours, so its typical frequency is not known."""
     return n * (a.f0.hi - a.f0.lo) < a.f0.typ
@@ -406,8 +597,9 @@ def line_products(a: Line, board: Board) -> list[Product]:
         f = scale(a.f0, n)
         if intersects(f, lo, hi):
             fc = clip(f, board.span)
-            out.append(Product(f"{a.name}*{n}", fc, harmonic_level(a, n, fc), False, (a.name,), a.isolation,
-                               pinned(a, n)))
+            level = harmonic_level(a, n, fc)
+            if level.hi - a.isolation.lo >= board.cutoff:
+                out.append(Product(f"{a.name}*{n}", fc, level, False, (a.name,), a.isolation, pinned(a, n), a.states))
     return out
 
 
@@ -420,7 +612,7 @@ def broadband_products(a: Broadband, board: Board) -> list[Product]:
         level = Iv(line_code_dbm_per_hz(a.amplitude.lo, a.symbol_s, f.hi, a.rise.hi, pf.lo),
                    line_code_dbm_per_hz(a.amplitude.typ, a.symbol_s, f.typ, a.rise.typ, pf.typ),
                    line_code_dbm_per_hz(a.amplitude.hi, a.symbol_s, f.lo, a.rise.lo, pf.hi))
-        out.append(Product(f"{a.name}@{ch['id']}", f, level, True, (a.name,), a.isolation, True))
+        out.append(Product(f"{a.name}@{ch['id']}", f, level, True, (a.name,), a.isolation, True, a.states))
     return out
 
 
@@ -454,27 +646,58 @@ def mixing_terms(fa: Iv, m: int, fb: Iv, kmax: int, span: tuple[float, float]):
     return sorted(terms, key=lambda t: (t[0], -t[1]))
 
 
-def mixing_products(board: Board) -> list[Product]:
-    """Two-tone products m*fa +- k*fb for every pair of mixing aggressors, every harmonic pair that lands in the span."""
-    mixers = [a for a in board.aggressors if isinstance(a, Line) and a.mix and a.enabled]
+def arrival(a: Line, inp: MixerInput) -> Arrival:
+    """Level of harmonic n of a where it arrives at the mixer: source level minus injection (or isolation)."""
+    loss = a.isolation if inp.injection is None else inp.injection
+    cache: dict[int, Iv] = {}
+
+    def at(n: int) -> Iv:
+        if n not in cache:
+            cache[n] = minus(harmonic_level(a, n, scale(a.f0, n)), loss)
+        return cache[n]
+    return at
+
+
+def harmonic_limit(bound: Callable[[int], float], max_harmonic: int, floor: float) -> int:
+    """Highest n whose products can reach the floor. Harmonic levels fall with n, so stop at the first miss."""
+    n = 0
+    while n < max_harmonic and bound(n + 1) >= floor:
+        n += 1
+    return n
+
+
+def product_id(a: Line, m: int, b: Line, k: int, sign: int, mixer: str) -> str:
+    if sign > 0:
+        pid = f"{a.name}*{m}+{b.name}*{k}"
+    elif m * a.f0.typ >= k * b.f0.typ:
+        pid = f"{a.name}*{m}-{b.name}*{k}"
+    else:
+        pid = f"{b.name}*{k}-{a.name}*{m}"
+    return f"{pid}[{mixer}]"
+
+
+def mixer_products(x: Mixer, board: Board) -> list[Product]:
+    """Products m*fa +- k*fb of every pair of inputs that coexist in an operating state, made in mixer x."""
+    lines = board.by_name
+    inputs = [(lines[i.aggressor], i) for i in x.inputs if lines[i.aggressor].enabled]
+    floor = board.cutoff + x.output_isolation.lo
     out = []
-    for i, a in enumerate(mixers):
-        for b in mixers[i + 1:]:
-            cl = board.conversion_loss["same_die" if set(a.dies) & set(b.dies) else "cross_chip"]
-            iso = min_iv([a.isolation, b.isolation])
-            for m in range(1, a.max_harmonic + 1):
-                la = harmonic_level(a, m, scale(a.f0, m))
-                for k, sign, f in mixing_terms(a.f0, m, b.f0, b.max_harmonic, board.span):
-                    if sign > 0:
-                        pid = f"{a.name}*{m}+{b.name}*{k}"
-                    elif m * a.f0.typ >= k * b.f0.typ:
-                        pid = f"{a.name}*{m}-{b.name}*{k}"
-                    else:
-                        pid = f"{b.name}*{k}-{a.name}*{m}"
-                    lb = harmonic_level(b, k, scale(b.f0, k))
-                    level = Iv(min(la.lo, lb.lo) - cl.hi, min(la.typ, lb.typ) - cl.typ, min(la.hi, lb.hi) - cl.lo)
-                    out.append(Product(pid, clip(f, board.span), level, False, (a.name, b.name), iso,
-                                       pinned(a, m) and pinned(b, k)))
+    for i, (a, ia) in enumerate(inputs):
+        for b, ib in inputs[i + 1:]:
+            states = a.states & b.states
+            if not states:
+                continue
+            arr_a, arr_b = arrival(a, ia), arrival(b, ib)
+            m_max = harmonic_limit(lambda n: x.law.bound(arr_a, n, arr_b), a.max_harmonic, floor)
+            k_max = harmonic_limit(lambda n: x.law.bound(arr_b, n, arr_a), b.max_harmonic, floor)
+            for m in range(1, m_max + 1):
+                for k, sign, f in mixing_terms(a.f0, m, b.f0, k_max, board.span):
+                    level = x.law.level(arr_a, m, arr_b, k)
+                    if level.hi < floor:
+                        continue
+                    out.append(Product(product_id(a, m, b, k, sign, x.id), clip(f, board.span), level, False,
+                                       (a.name, b.name), x.output_isolation, pinned(a, m) and pinned(b, k), states,
+                                       x.id))
     return out
 
 
@@ -483,7 +706,9 @@ def products(board: Board) -> list[Product]:
     for a in board.aggressors:
         if a.enabled:
             out += PRODUCT_GENERATORS[type(a)](a, board)
-    return out + mixing_products(board)
+    for x in board.mixers:
+        out += mixer_products(x, board)
+    return out
 
 
 def distance(f: Iv, c: Iv, pinned: bool) -> Iv:
@@ -523,7 +748,8 @@ def finding(p: Product, w: Window, board: Board) -> Finding:
     margin = Iv(thr.lo - (level.hi - iso.lo - rej.lo), thr.typ - (level.typ - iso.typ - rej.typ),
                 thr.hi - (level.lo - iso.hi - rej.hi))
     required = Iv(level.lo - rej.hi - thr.hi, level.typ - rej.typ - thr.typ, level.hi - rej.lo - thr.lo)
-    return Finding(p, w, offset, level, rej, margin, required, status_of(margin))
+    receive = any(board.states[s].receive for s in p.states)
+    return Finding(p, w, offset, level, rej, margin, required, status_of(margin), receive)
 
 
 def rx_findings(board: Board) -> list[Finding]:
@@ -568,7 +794,8 @@ def fingerprint(board: Board, f: Finding | TxFinding) -> str:
         "rejection": raw["rejection"],
         "receiver": raw["receiver"],
         "span_hz": raw["analysis"]["span_hz"],
-        "mixing": raw["mixing"] if len(f.product.sources) > 1 else None,
+        "mixer": next((m for m in raw["mixer"] if m["id"] == f.product.mixer), None),
+        "states": [s for s in raw["operating_state"] if s["id"] in f.product.states],
     })
 
 
@@ -591,6 +818,7 @@ def parse_exceptions(raw: dict) -> list[dict]:
 
 def check(board: Board, exceptions: list[dict], findings) -> list[str]:
     """Reasons the board is blocked. Empty means it passes."""
+    findings = [f for f in findings if not isinstance(f, Finding) or f.receive]
     by_key = {(e["check"], e["target"]): e for e in exceptions}
     status = {(f.check, f.target): f.status for f in findings}
     problems = []
@@ -630,38 +858,44 @@ def worst_status(items) -> str:
 
 
 def summarize(board: Board, findings: list[Finding]):
+    """Per aggressor: (aggressor, receive findings, scoped findings). None when disabled."""
     rows = []
     for a in board.aggressors:
         mine = [f for f in findings if a.name in f.product.sources]
         if not a.enabled:
-            rows.append((a, None, None, None))
-            continue
-        if not mine:
-            rows.append((a, [], None, None))
-            continue
-        w = min(mine, key=lambda f: f.margin.lo)
-        near = min(mine, key=lambda f: (f.offset.typ, -f.level.typ))
-        rows.append((a, mine, w, near))
+            rows.append((a, None, None))
+        else:
+            rows.append((a, [f for f in mine if f.receive], [f for f in mine if not f.receive]))
     return rows
 
 
+def scoped_states(board: Board, fs: list[Finding]) -> str:
+    return ", ".join(sorted({s for f in fs for s in f.product.states}))
+
+
 def aggressor_table(board: Board, findings: list[Finding]) -> list[str]:
-    out = ["| Aggressor | Part | Products in span | Worst product (window) | Nearest to a channel | Required isolation worst / typ | Budget lo / typ | Margin worst / typ | Status |",
+    out = ["| Aggressor | Part | Products listed | Worst product [where made] (window) | Nearest to the channel | Required isolation worst / typ | Budget lo / typ | Margin worst / typ | Status |",
            "|---|---|---|---|---|---|---|---|---|"]
-    for a, mine, w, near in summarize(board, findings):
+    for a, rx, scoped in summarize(board, findings):
         part = a.part + (" (disabled)" if not a.enabled else "")
-        if mine is None:
-            out.append(f"| {a.name} | {part} | not evaluated | | | | {num(a.isolation.lo)} / {num(a.isolation.typ)} dB | | disabled |")
-        elif not mine:
-            out.append(f"| {a.name} | {part} | 0 | none in {mhz(board.span[0])}..{mhz(board.span[1])} MHz | | none | {num(a.isolation.lo)} / {num(a.isolation.typ)} dB | | {ICON['PASS']} PASS |")
-        else:
-            n_products = len({f.product.id for f in mine})
-            req_typ = max(f.required.typ for f in mine)
-            out.append(
-                f"| {a.name} | {part} | {n_products} | {w.product.id} ({w.window.id}) | "
-                f"{near.product.id} at {f_range(near.product.freq)} MHz, {near.offset.typ / 1e3:.0f} kHz from {near.window.channel} | "
-                f"{num(w.required.hi)} / {num(req_typ)} dB | {num(a.isolation.lo)} / {num(a.isolation.typ)} dB | "
-                f"{num(w.margin.lo)} / {num(min(f.margin.typ for f in mine))} dB | {ICON[worst_status(mine)]} {worst_status(mine)} |")
+        budget = f"{num(a.isolation.lo)} / {num(a.isolation.typ)} dB"
+        if rx is None:
+            out.append(f"| {a.name} | {part} | not evaluated | | | | {budget} | | disabled |")
+            continue
+        mine = rx or scoped
+        if not mine:
+            out.append(f"| {a.name} | {part} | 0 | none can reach the threshold | | none | {budget} | | {ICON['PASS']} PASS |")
+            continue
+        w = min(mine, key=lambda f: f.margin.lo)
+        near = min(mine, key=lambda f: (f.offset.typ, -f.level.typ))
+        status = worst_status(mine)
+        cell = (f"{ICON[status]} {status}" if rx else
+                f"{ICON['SCOPED']} {scoped_states(board, scoped)} only, no receive (would be {status})")
+        out.append(
+            f"| {a.name} | {part} | {len({f.product.id for f in mine})} | {w.product.id} ({w.window.id}) | "
+            f"{near.product.id} at {f_range(near.product.freq)} MHz, {near.offset.typ / 1e3:.0f} kHz | "
+            f"{num(w.required.hi)} / {num(max(f.required.typ for f in mine))} dB | {budget} | "
+            f"{num(w.margin.lo)} / {num(min(f.margin.typ for f in mine))} dB | {cell} |")
     return out
 
 
@@ -669,33 +903,35 @@ GROUP_ABOVE = 4
 
 
 def inband_rows(board: Board, findings: list[Finding]):
-    """Products intersecting the in-band range. More than GROUP_ABOVE products from one source or one mixing pair
-    make one row."""
+    """Products intersecting the in-band range. More than GROUP_ABOVE products from one source, or from one pair in
+    one mixer, make one row."""
     by_product: dict[str, list[Finding]] = {}
     for f in findings:
         if intersects(f.product.freq, *board.inband):
             by_product.setdefault(f.product.id, []).append(f)
-    groups: dict[str, list[list[Finding]]] = {}
+    groups: dict[object, list[list[Finding]]] = {}
     for pid, fs in by_product.items():
         p = fs[0].product
-        groups.setdefault(pid if p.psd else p.sources, []).append(fs)
+        groups.setdefault(pid if p.psd else (p.sources, p.mixer), []).append(fs)
     rows = []
     for key, members in groups.items():
         if len(members) > GROUP_ABOVE:
             flat = [f for fs in members for f in fs]
-            if len(key) == 1:
+            sources, mixer = key
+            if mixer is None:
                 ns = sorted(int(fs[0].product.id.rsplit("*", 1)[1]) for fs in members)
-                rows.append((f"{key[0]}*{ns[0]}..{ns[-1]} ({len(members)} harmonics)", flat))
+                rows.append((f"{sources[0]}*{ns[0]}..{ns[-1]} ({len(members)} harmonics)", flat))
             else:
-                rows.append((f"{' x '.join(key)} ({len(members)} mixing products)", flat))
+                rows.append((f"{' x '.join(sources)} in {mixer} ({len(members)} mixing products)", flat))
         else:
             rows += [(fs[0].product.id, fs) for fs in members]
-    return sorted(rows, key=lambda r: (-STATUS_ORDER[worst_status(r[1])], min(f.margin.lo for f in r[1])))
+    return sorted(rows, key=lambda r: (not r[1][0].receive, -STATUS_ORDER[worst_status(r[1])],
+                                       min(f.margin.lo for f in r[1])))
 
 
 def inband_table(board: Board, findings: list[Finding]) -> list[str]:
     channels = [c["id"] for c in board.raw["channel"]]
-    out = ["| Product | Frequency MHz | Level at source dBm typ / worst | Isolation budget lo dB | "
+    out = ["| Product [where made] | Frequency MHz | Level where made dBm typ / worst | Isolation to LNA lo dB | "
            + " | ".join(f"Offset to {c} kHz typ (nearest)" for c in channels) + " | Worst margin dB | Status |",
            "|---|---|---|---|" + "---|" * len(channels) + "---|---|"]
     for label, fs in inband_rows(board, findings):
@@ -704,14 +940,16 @@ def inband_table(board: Board, findings: list[Finding]) -> list[str]:
         w = min(fs, key=lambda f: f.margin.lo)
         offs = []
         for c in channels:
-            cf = [f for f in fs if f.window.channel == c]
-            near = min(cf, key=lambda f: f.offset.lo)
+            near = min((f for f in fs if f.window.channel == c), key=lambda f: f.offset.lo)
             offs.append(f"{(near.product.freq.typ - near.window.center.typ) / 1e3:+.0f} ({near.offset.lo / 1e3:.0f})")
         unit = " dBm/Hz" if w.product.psd else ""
         level = f"{num(max(f.product.level.typ for f in fs))} / {num(max(f.product.level.hi for f in fs))}{unit}"
         freq = mhz(fs[0].product.freq.typ) if fhi - flo < 1e3 else f"{mhz(flo)}..{mhz(fhi)}"
+        status = worst_status(fs)
+        cell = (f"{ICON[status]} {status}" if fs[0].receive else
+                f"{ICON['SCOPED']} {scoped_states(board, fs)} only (would be {status})")
         out.append(f"| {label} | {freq} | {level} | {num(w.product.isolation.lo)} | " + " | ".join(offs)
-                   + f" | {num(w.margin.lo)} | {ICON[worst_status(fs)]} {worst_status(fs)} |")
+                   + f" | {num(w.margin.lo)} | {cell} |")
     return out
 
 
@@ -730,9 +968,61 @@ def window_table(board: Board) -> list[str]:
            "|---|---|---|---|---|---|"]
     notes = {c["id"]: c.get("note", "") for c in board.raw["channel"]}
     for w in board.windows:
-        out.append(f"| {w.id}{' (open)' if w.open else ''} | {mhz(w.center.typ)} | {w.half_width / 1e3:.1f} | "
+        out.append(f"| {w.id} | {mhz(w.center.typ)} | {w.half_width / 1e3:.1f} | "
                    f"{w.if_hz.typ / 1e3:g} | {num(w.threshold.lo)} / {num(w.threshold.typ)} | {notes[w.channel]} |")
     return out
+
+
+def decision_section(board: Board) -> list[str]:
+    out = ["## Design decisions", "",
+           "The schematic and the firmware must follow these. Each one sets the board.toml fields listed under Fixes, "
+           "so changing one of them re-runs this check in CI.", "",
+           "| ID | Decision | Why | Source | Fixes | Guard |", "|---|---|---|---|---|---|"]
+    out += [f"| {d.id} | {d.statement} | {d.why} | {d.source} | {', '.join(f'`{x}`' for x in d.fixes)} | {d.guard} |"
+            for d in board.decisions]
+    out += ["", "| Operating state | Radio receives | Description | Reason |", "|---|---|---|---|"]
+    out += [f"| {st.id} | {'yes' if st.receive else 'no'} | {st.description} | {st.reason} |"
+            for st in board.states.values()]
+    return out + [""]
+
+
+def law_text(x: Mixer) -> str:
+    if isinstance(x.law, Switching):
+        cl = x.law.conversion_loss
+        return f"switching: weaker arriving harmonic minus {num(cl.lo)} / {num(cl.typ)} / {num(cl.hi)} dB conversion loss"
+    return (f"intercept: IIP2 {num(x.law.iip2.lo)} / {num(x.law.iip2.typ)} dBm, "
+            f"IIP3 {num(x.law.iip3.lo)} / {num(x.law.iip3.typ)} dBm (lo / typ)")
+
+
+def mixer_section(board: Board, findings: list[Finding]) -> list[str]:
+    out = ["## 2. Where mixing products are made", "",
+           "Two signals make a mixing product only where they meet in a nonlinear element. "
+           "Each element below is declared in board.toml as a mixer, with the signals that reach it. "
+           "Harmonic m of one input and harmonic k of another make products at m fa + k fb and |m fa - k fb|. "
+           "A pair that meets in no element makes nothing.", "",
+           "- **Injection** is how far below its source level a signal arrives at the element. "
+           "It is 0 dB for a signal the element makes, drives, or receives at one of its pins.",
+           "- **Switching elements** (CMOS logic, chip pins) switch hard, so they act like a switching mixer. "
+           "The product comes out at the weaker of the two arriving harmonics minus a conversion loss.",
+           "- **The LNA** is a near-linear amplifier. Every signal on the board reaches its input at that signal's "
+           "isolation budget. Its products follow from its intercept points: second order P_a + P_b - IIP2, "
+           "third order 2 P_a + P_b - 2 IIP3.",
+           "- **Output isolation** is the coupling from the element to the LNA input. A product made in the LNA "
+           "is already there, so its output isolation is 0 dB.", "",
+           "From the LNA input on, a mixing product is judged exactly like a harmonic. "
+           "Its id names where it was made, for example `sysclk*3-xtal_mcu*1[rp2354a]`.", "",
+           "| Mixer | Element | How it mixes | Output isolation to LNA lo / typ dB | Inputs (injection typ dB) | Products listed |",
+           "|---|---|---|---|---|---|"]
+    counts: dict[str, set] = {}
+    for f in findings:
+        if f.product.mixer:
+            counts.setdefault(f.product.mixer, set()).add(f.product.id)
+    for x in board.mixers:
+        inputs = ("every line aggressor, at its isolation budget" if all(i.injection is None for i in x.inputs) else
+                  ", ".join(f"{i.aggressor} ({num(i.injection.typ)})" for i in x.inputs))
+        out.append(f"| {x.id} | {x.description} | {law_text(x)} | {num(x.output_isolation.lo)} / "
+                   f"{num(x.output_isolation.typ)} | {inputs} | {len(counts.get(x.id, ()))} |")
+    return out + [""]
 
 
 def tx_table(txs: list[TxFinding]) -> list[str]:
@@ -763,12 +1053,12 @@ def estimates(board: Board):
                 else:
                     value = f"{obj['lo_hz'] / 1e6:g}..{obj['hi_hz'] / 1e6:g} MHz" if "lo_hz" in obj else ""
                 rows.append((path, value, obj["src"], obj.get("measure") or ctx_measure))
-            ctx = obj.get("measure", ctx_measure) if "name" in obj else ctx_measure
+            ctx = obj.get("measure", ctx_measure) if "name" in obj or "id" in obj else ctx_measure
             for k, v in obj.items():
                 walk(v, f"{path}.{k}" if path else k, ctx)
         elif isinstance(obj, list):
             for i, v in enumerate(obj):
-                name = v.get("name") or v.get("id") if isinstance(v, dict) else None
+                name = (v.get("name") or v.get("id") or v.get("aggressor")) if isinstance(v, dict) else None
                 walk(v, f"{path}[{name if name else i}]", ctx_measure)
 
     walk(raw, "", "")
@@ -776,47 +1066,54 @@ def estimates(board: Board):
 
 
 def render_markdown(board: Board, findings: list[Finding], txs: list[TxFinding], problems: list[str]) -> str:
-    rows = summarize(board, findings)
-    agg_status = [worst_status(m) for _, m, _, _ in rows if m]
+    rx = [f for f in findings if f.receive]
+    agg_status = [worst_status(r) for _, r, _ in summarize(board, findings) if r]
+
     def count(xs, s):
         return sum(1 for x in xs if x == s)
 
     tx_status = [t.status for t in txs]
-    n_fail = sum(1 for f in findings if f.status == "FAIL")
+    n_fail = count([f.status for f in rx], "FAIL")
     lines = [
         "# Frequency plan check (ticket #16)",
         "",
         f"Aggressors: {ICON['PASS']} {count(agg_status, 'PASS')} {ICON['AT RISK']} {count(agg_status, 'AT RISK')} "
         f"{ICON['FAIL']} {count(agg_status, 'FAIL')}. TX harmonics: {ICON['PASS']} {count(tx_status, 'PASS')} "
         f"{ICON['AT RISK']} {count(tx_status, 'AT RISK')} {ICON['FAIL']} {count(tx_status, 'FAIL')}. "
-        f"Receive findings (product x window): {len(findings)}, {n_fail} FAIL. "
+        f"Receive findings (product x window): {len(rx)}, {n_fail} FAIL. "
+        f"Findings in states without receive: {len(findings) - len(rx)}, not blocking. "
         f"CI check: {'blocked, ' + str(len(problems)) + ' unexcepted' if problems else 'passes'}.",
         "",
         "Generated by `freqplan.py` from `board.toml`. Do not edit by hand.",
         "",
+        *decision_section(board),
         "## 1. What the layout needs, per aggressor",
         "",
         "Required isolation is the coupling loss from the source to the LNA input that keeps the worst product "
         f"{board.raw['receiver']['protection_db']['iv'][1]:g} dB under the noise floor. Budget is the declared layout "
-        "isolation. Margin = budget - required.",
+        "isolation. Margin = budget - required. For a mixing product the budget that applies is the output isolation "
+        "of the element that made it (section 2). Products that cannot reach the lowest threshold in their worst "
+        f"corner ({num(board.cutoff)} dBm at the LNA input) pass everywhere and are not listed.",
         "",
         *aggressor_table(board, findings),
         "",
-        f"## 2. Products landing in {mhz(board.inband[0])}..{mhz(board.inband[1])} MHz",
+        *mixer_section(board, findings),
+        f"## 3. Products landing in {mhz(board.inband[0])}..{mhz(board.inband[1])} MHz",
         "",
         *window_table(board),
         "",
         "Offset is product minus channel centre (typical), with the nearest approach over all tolerances in brackets. "
-        f"A source with more than {GROUP_ABOVE} harmonics in band, or a mixing pair with more than {GROUP_ABOVE} products, is one row.",
+        f"A source with more than {GROUP_ABOVE} harmonics in band, or a pair in one mixer with more than {GROUP_ABOVE} "
+        "products, is one row.",
         "",
         *inband_table(board, findings),
         "",
         *blocking_section(problems),
-        "## 3. TX harmonics",
+        "## 4. TX harmonics",
         "",
         *tx_table(txs),
         "",
-        "## 4. Assumptions and the measurements that replace each estimate",
+        "## 5. Assumptions and the measurements that replace each estimate",
         "",
         *[f"- {a}" for a in board.assumptions],
         "",
@@ -834,7 +1131,8 @@ def to_json(board: Board, findings: list[Finding], txs: list[TxFinding], problem
 
     return json.dumps({
         "problems": problems,
-        "rx": [{"product": f.product.id, "window": f.window.id, "sources": f.product.sources, "freq_hz": iv(f.product.freq),
+        "rx": [{"product": f.product.id, "window": f.window.id, "sources": f.product.sources, "mixer": f.product.mixer,
+                "receive": f.receive, "freq_hz": iv(f.product.freq),
                 "level_dbm": iv(f.level), "offset_hz": iv(f.offset), "rejection_db": iv(f.rejection),
                 "isolation_db": iv(f.product.isolation), "margin_db": iv(f.margin), "required_isolation_db": iv(f.required),
                 "status": f.status} for f in findings],
@@ -843,7 +1141,8 @@ def to_json(board: Board, findings: list[Finding], txs: list[TxFinding], problem
     }, indent=1)
 
 
-SVG_COLORS = {"PASS": "#2e7d32", "AT RISK": "#c77700", "FAIL": "#c62828"}
+SVG_COLORS = {"PASS": "#2e7d32", "AT RISK": "#c77700", "FAIL": "#c62828", "SCOPED": "#9e9e9e"}
+SVG_LABELS = {"PASS": "PASS", "AT RISK": "AT RISK", "FAIL": "FAIL", "SCOPED": "no receive"}
 
 
 def render_svg(board: Board, findings: list[Finding]) -> str:
@@ -860,7 +1159,7 @@ def render_svg(board: Board, findings: list[Finding]) -> str:
     stems: dict[tuple[int, str], float] = {}
     bars: dict[tuple[str, ...], list] = {}
     for fs in per_product.values():
-        p, status = fs[0].product, worst_status(fs)
+        p, status = fs[0].product, worst_status(fs) if fs[0].receive else "SCOPED"
         y_val = max(f.level.hi for f in fs) - p.isolation.lo
         if x(p.freq.hi) - x(p.freq.lo) > WIDE_PX:
             b = bars.setdefault(p.sources, [p.freq.lo, p.freq.hi, y_val, status])
@@ -899,7 +1198,7 @@ def render_svg(board: Board, findings: list[Finding]) -> str:
                  f'<text x="{L + 4 + 260 * i}" y="{y(v) + 13:.1f}" fill="#111">threshold {mode} {v:.1f} dBm</text>')
     for i, (status, color) in enumerate(SVG_COLORS.items()):
         s.append(f'<rect x="{L + 10 + 90 * i}" y="{T + 8}" width="10" height="10" fill="{color}"/>'
-                 f'<text x="{L + 24 + 90 * i}" y="{T + 17}" fill="#111">{status}</text>')
+                 f'<text x="{L + 24 + 90 * i}" y="{T + 17}" fill="#111">{SVG_LABELS[status]}</text>')
     s.append("</svg>")
     return "\n".join(s) + "\n"
 
