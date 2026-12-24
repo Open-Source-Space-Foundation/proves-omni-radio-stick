@@ -235,6 +235,27 @@ class DesignDecisions(unittest.TestCase):
         self.assertEqual(line.status, "FAIL")
         self.assertIn(f"FP-RX line@437375000Hz@{CH}: FAIL with no exception", "\n".join(fp.check(b, [], rx, [])))
 
+    def test_rail_filter_moves_the_437_5_mhz_ripple_products(self):
+        def no_filter(raw):
+            for m in raw["mixer"]:
+                for i in m["inputs"] if m["id"] in ("sx1268", "w5500") else []:
+                    if i["aggressor"] in ("buck_3v3", "buck_3v3_freerun"):
+                        i["injection_db"]["iv"] = [40, 50, 60]
+            raw["decision"] = [d for d in raw["decision"] if d["id"] != "D6"]
+
+        def line(units):
+            return next(u for u in units if u.target == f"line@437500000Hz@{CH500}")
+        b = board(mutate=no_filter)
+        bare = line(fp.verdicts(findings_of(b, [p for x in b.mixers if x.id in ("sx1268", "w5500")
+                                                for p in fp.mixer_products(x, b)])))
+        filtered = line(committed()[2])
+        self.assertEqual({f.product.id for f in filtered.members},
+                         {"tcxo*14-buck_3v3*7[sx1268]", "eth_10*43+buck_3v3*5[w5500]"})
+        self.assertEqual(bare.status, "AT RISK")
+        self.assertEqual(filtered.status, "PASS")
+        self.assertAlmostEqual(filtered.margin.typ - bare.margin.typ, 20.3, delta=0.1,
+                               msg="typical +20 dB filter on both ripple products, power sum of the pair")
+
     def test_boot_state_blocks_once_it_receives(self):
         def receive_in_boot(raw):
             raw["operating_state"][1].update(receive=True, decision="")
@@ -482,6 +503,7 @@ class Requirements(unittest.TestCase):
         "D4": lambda raw: raw["channel"].append({"id": "437.485", "freq_hz": 437.485e6}),
         "D4 frequency": lambda raw: raw["channel"][0].update(freq_hz=437.5e6),
         "D5": lambda raw: aggressor(raw, "buck_3v3_freerun").update(states=["run", "boot"]),
+        "D6": lambda raw: raw["mixer"][1]["inputs"][2]["injection_db"].update(iv=[40, 50, 60]),
     }
 
     def test_each_decision_refuses_a_board_that_breaks_it(self):

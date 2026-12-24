@@ -12,7 +12,7 @@ span_hz = [380e6, 500e6]
 inband_hz = [430e6, 440e6]
 # Search products down to this many dB below the lowest receive threshold. A product that weak passes alone, but
 # hundreds of them on one coincident line add. Measured on this board (438.000 MHz line, SF7-BW500, worst / typ margin):
-# 0 dB -35.3 / 18.3, 10 dB -36.7 / 18.3, 20 dB -37.8 / 18.3, 30 dB -39.1 / 18.3, 40 dB -40.1 / 18.3. The typical
+# 0 dB -35.2 / 18.3, 10 dB -36.6 / 18.3, 20 dB -37.8 / 18.3, 30 dB -39.0 / 18.3, 40 dB -40.0 / 18.3. The typical
 # power sum, which decides FAIL, does not move; the worst corner keeps growing slowly. 10 dB keeps a run near 2 s.
 coherent_headroom_db = 10
 assumptions = [
@@ -117,7 +117,7 @@ decision = "D5"
 [[decision]]
 id = "D1"
 statement = "SPI0 (SX1268) SCK = clk_peri 150 MHz / 10 = 15.0 MHz: PL022 CPSDVSR 2, SCR 4. Requires clk_sys = clk_peri = 150 MHz (SYS PLL 12 MHz x 125 / 5 / 2). Must stay at or below the SX1268 16 MHz maximum."
-why = "With clk_sys 150 MHz every RP2354A-derived line (12, 48, 150, 1200, 1500 MHz, both SCKs, the buck sync) sits on a 1.5 MHz lattice. Its line nearest 437.400 MHz is 438.000 MHz, 600 kHz away (a coincident line, AT RISK: worst -36.7 dB, typical +18.3 dB). SCK products with the 32 MHz TCXO, made at the SX1268 pins, sit on a 1 MHz lattice. The nearest is spi_sx*27 + tcxo*1 = 437.000 MHz, 400 kHz away (AT RISK: worst -22.9 dB, typical +13.7 dB). At 9.375 MHz, spi_sx*33 + tcxo*4 = 437.375 MHz, 25 kHz from the channel, made in the SX1268 pins, FAILs (typical -7.4 dB in SF8-BW125)."
+why = "With clk_sys 150 MHz every RP2354A-derived line (12, 48, 150, 1200, 1500 MHz, both SCKs, the buck sync) sits on a 1.5 MHz lattice. Its line nearest 437.400 MHz is 438.000 MHz, 600 kHz away (a coincident line, AT RISK: worst -36.6 dB, typical +18.3 dB). SCK products with the 32 MHz TCXO, made at the SX1268 pins, sit on a 1 MHz lattice. The nearest is spi_sx*27 + tcxo*1 = 437.000 MHz, 400 kHz away (AT RISK: worst -22.5 dB, typical +13.7 dB). At 9.375 MHz, spi_sx*33 + tcxo*4 = 437.375 MHz, 25 kHz from the channel, made in the SX1268 pins, FAILs (typical -7.4 dB in SF8-BW125)."
 source = "Michael 2026-12-23 (fix FAILs by design, no exceptions); round 3 sweep of SPI and buck frequencies"
 requires = [
   { path = "aggressor[spi_sx].f0_hz.nominal", equals = 15e6 },
@@ -131,7 +131,7 @@ approved_on = ""
 [[decision]]
 id = "D2"
 statement = "SPI1 (W5500) SCK = clk_peri 150 MHz / 10 = 15.0 MHz: PL022 CPSDVSR 2, SCR 4. Well under the W5500 33.3 MHz guaranteed rate."
-why = "Keeps SPI1 on the 1.5 MHz lattice. Its worst verdict is the 435.000 MHz line it shares with SPI0 (spi_sx*29, spi_w5500*29), AT RISK: worst -11.3 dB, typical +32.7 dB. At 25 MHz the lattice with the 1.5 MHz buck sync falls to 0.5 MHz, so spi_w5500*16 + buck_sync*25 made in the RP2354A lands on 437.500 MHz, 100 kHz from the channel: AT RISK, worst -34.1 dB, typical +0.9 dB."
+why = "Keeps SPI1 on the 1.5 MHz lattice. Its worst verdict is the 435.000 MHz line it shares with SPI0 (spi_sx*29, spi_w5500*29), AT RISK: worst -11.2 dB, typical +32.7 dB. At 25 MHz the lattice with the 1.5 MHz buck sync falls to 0.5 MHz, so spi_w5500*16 + buck_sync*25 made in the RP2354A lands on 437.500 MHz, 100 kHz from the channel: AT RISK, worst -34.1 dB, typical +0.9 dB."
 source = "Michael 2026-12-23; round 3 sweep"
 requires = [
   { path = "aggressor[spi_w5500].f0_hz.nominal", equals = 15e6 },
@@ -144,8 +144,8 @@ approved_on = ""
 [[decision]]
 id = "D3"
 statement = "The 3.3 V buck is a TI TPS54218 synchronized on RT/CLK to 1.5 MHz = clk_sys 150 MHz / 100 from an RP2354A PWM pin (DIV_INT 1, TOP 99, CC 50: 50 % duty, 333 ns high, above the 75 ns minimum pulse). RT = 118 kohm (free-run 1.516 MHz typ). Firmware removes the clock on a falling edge."
-why = "The sync pins the buck comb to the crystal (+-30 ppm). Its harmonics and every product it makes inside the RP2354A then sit on the 1.5 MHz lattice and miss 437.400 MHz by at least 600 kHz (436.500 and 438.000 MHz). That holds only for products made in the RP2354A. The buck also reaches the SX1268 and the W5500 as ripple on the 3.3 V rail. There it mixes with the 32 MHz TCXO and the 10 MHz Ethernet line on a 0.5 MHz lattice: tcxo*14 - buck_3v3*7 and eth_10*43 + buck_3v3*5 land on 437.500 MHz, 100 kHz away, AT RISK (worst -12.7 dB in SF7-BW500, -13.7 dB in SF8-BW125). Free-running at a part-TBD 0.5 to 2.2 MHz, the comb covered the channel and FAILed."
-source = "Michael 2026-12-23; round 3 sweep; part choice from TPS54218 DS SLVS974F"
+why = "The sync pins the buck comb to the crystal (+-30 ppm). Its harmonics and every product it makes inside the RP2354A then sit on the 1.5 MHz lattice and miss 437.400 MHz by at least 600 kHz (436.500 and 438.000 MHz). That holds only for products made in the RP2354A. The buck also reaches the SX1268 and the W5500 as ripple on the 3.3 V rail. There it mixes with the 32 MHz TCXO and the 10 MHz Ethernet line on a 0.5 MHz lattice: tcxo*14 - buck_3v3*7 and eth_10*43 + buck_3v3*5 land on 437.500 MHz, 100 kHz away, AT RISK without a rail filter (worst -12.7 dB in SF7-BW500, -13.7 dB in SF8-BW125). The round 4 sweep tried every divider N = 76 to 499. Only 9 of the 424 have no FAIL, and none of those clears 437.500 MHz for free: 1.0 MHz (N = 150) removes it but joins the sync to the 437.000 MHz line, whose typical margin drops from +13.7 to +3.3 dB. So the sync stays at 1.5 MHz and D6 filters the rails. Free-running at a part-TBD 0.5 to 2.2 MHz, the comb covered the channel and FAILed."
+source = "Michael 2026-12-23; round 3 sweep; part choice from TPS54218 DS SLVS974F; round 4 sweep of the sync divider (sweep4.py, near4.py)"
 requires = [
   { path = "aggressor[buck_3v3].f0_hz.nominal", equals = 1.5e6 },
   { path = "aggressor[buck_sync].f0_hz.nominal", equals = 1.5e6 },
@@ -185,6 +185,21 @@ guard = "The boot state is declared receive = false only with this reason. Bench
 approved_by = ""
 approved_on = ""
 
+[[decision]]
+id = "D6"
+statement = "The SX1268 supply pins (VBAT, VBAT_IO) and the W5500 3.3 V supply pins are fed from the 3.3 V rail through a ferrite bead (220 ohm at 100 MHz class, for example Murata BLM18PG221SN1) with 10 uF + 100 nF to ground at the chip side."
+why = "The 437.500 MHz products are made from rail ripple at the SX1268 and W5500 pins, so a filter at those pins lowers them by its loss and touches nothing else. Checked with the filter at 10/20/30 dB extra: SF7-BW500 goes from worst -12.7 / typical +24.7 dB (AT RISK) to +0.2 / +45.0 dB (PASS); SF8-BW125 from -13.7 / +35.2 dB to -0.3 / +55.4 dB, still AT RISK by 0.3 dB at the filter's low estimate. Moving the sync to 1.0 MHz instead clears 437.500 MHz but makes the 437.000 MHz line louder (D3)."
+source = "Round 4 check: comparison of a sync-frequency change against a rail filter, run with near4.py and sweep4.py"
+requires = [
+  { path = "mixer[sx1268].inputs[buck_3v3].injection_db.iv", equals = [50, 70, 90] },
+  { path = "mixer[w5500].inputs[buck_3v3].injection_db.iv", equals = [50, 70, 90] },
+  { path = "mixer[sx1268].inputs[buck_3v3_freerun].injection_db.iv", equals = [50, 70, 90] },
+  { path = "mixer[w5500].inputs[buck_3v3_freerun].injection_db.iv", equals = [50, 70, 90] },
+]
+guard = "CI freqplan.py --check. Bench: spectrum analyzer on the SX1268 VBAT and W5500 VDD pins with the buck loaded, filter fitted and bypassed."
+approved_by = ""
+approved_on = ""
+
 # Mixers: the nonlinear elements where two signals meet. A product m fa +- k fb is made in every mixer whose inputs
 # include both a and b. law = "switching": level = min(arriving harmonic of a, of b) - conversion_loss_db.
 # law = "intercept": level from IIP2 and IIP3. injection_db is how far below its source level an input arrives;
@@ -218,8 +233,8 @@ output_isolation_db = { iv = [60, 70, 85], src = "EST: the SX1268 layout budget,
 inputs = [
   { aggressor = "spi_sx", injection_db = { iv = [0, 0, 0], src = "EST: received at the SCK pin at its source level", measure = "Scope SCK at the SX1268 pin" } },
   { aggressor = "tcxo", injection_db = { iv = [0, 0, 0], src = "EST: received at the XTA pin at its source level", measure = "Scope the TCXO at the XTA pin" } },
-  { aggressor = "buck_3v3", injection_db = { iv = [40, 50, 60], src = "EST: ripple on the 3.3 V rail at VBAT, as at the RP2354A", measure = "Spectrum analyzer on the SX1268 VBAT pin with the buck loaded" } },
-  { aggressor = "buck_3v3_freerun", injection_db = { iv = [40, 50, 60], src = "EST: ripple on the 3.3 V rail at VBAT, as at the RP2354A", measure = "Spectrum analyzer on the SX1268 VBAT pin with the buck loaded" } },
+  { aggressor = "buck_3v3", injection_db = { iv = [50, 70, 90], src = "EST: 40/50/60 dB rail ripple as at the RP2354A, plus 10/20/30 dB from the decision D6 ferrite bead and 10 uF + 100 nF at the pin. BLM18PG221SN1 is about 30 ohm near 10 MHz (Murata impedance curve, read by eye) against well under 0.1 ohm of capacitor, about 50 dB ideal; layout and bead saturation keep the estimate well below that", measure = "Spectrum analyzer on the SX1268 VBAT pin with the buck loaded, bead fitted and shorted" } },
+  { aggressor = "buck_3v3_freerun", injection_db = { iv = [50, 70, 90], src = "EST: 40/50/60 dB rail ripple as at the RP2354A, plus 10/20/30 dB from the decision D6 ferrite bead and 10 uF + 100 nF at the pin. BLM18PG221SN1 is about 30 ohm near 10 MHz (Murata impedance curve, read by eye) against well under 0.1 ohm of capacitor, about 50 dB ideal; layout and bead saturation keep the estimate well below that", measure = "Spectrum analyzer on the SX1268 VBAT pin with the buck loaded, bead fitted and shorted" } },
 ]
 
 [[mixer]]
@@ -233,8 +248,8 @@ inputs = [
   { aggressor = "w5500_pll", injection_db = { iv = [0, 0, 0], src = "EST: generated on this die", measure = "none needed: generated here" } },
   { aggressor = "spi_w5500", injection_db = { iv = [0, 0, 0], src = "EST: received at the SCLK pin at its source level", measure = "Scope SCLK at the W5500 pin" } },
   { aggressor = "eth_10", injection_db = { iv = [0, 0, 0], src = "EST: driven by this die's PHY", measure = "none needed: driven here" } },
-  { aggressor = "buck_3v3", injection_db = { iv = [40, 50, 60], src = "EST: ripple on the 3.3 V rail, as at the RP2354A", measure = "Spectrum analyzer on the W5500 VDD pins with the buck loaded" } },
-  { aggressor = "buck_3v3_freerun", injection_db = { iv = [40, 50, 60], src = "EST: ripple on the 3.3 V rail, as at the RP2354A", measure = "Spectrum analyzer on the W5500 VDD pins with the buck loaded" } },
+  { aggressor = "buck_3v3", injection_db = { iv = [50, 70, 90], src = "EST: 40/50/60 dB rail ripple as at the RP2354A, plus 10/20/30 dB from the decision D6 ferrite bead and 10 uF + 100 nF at the pin. BLM18PG221SN1 is about 30 ohm near 10 MHz (Murata impedance curve, read by eye) against well under 0.1 ohm of capacitor, about 50 dB ideal; layout and bead saturation keep the estimate well below that", measure = "Spectrum analyzer on the W5500 VDD pins with the buck loaded, bead fitted and shorted" } },
+  { aggressor = "buck_3v3_freerun", injection_db = { iv = [50, 70, 90], src = "EST: 40/50/60 dB rail ripple as at the RP2354A, plus 10/20/30 dB from the decision D6 ferrite bead and 10 uF + 100 nF at the pin. BLM18PG221SN1 is about 30 ohm near 10 MHz (Murata impedance curve, read by eye) against well under 0.1 ohm of capacitor, about 50 dB ideal; layout and bead saturation keep the estimate well below that", measure = "Spectrum analyzer on the W5500 VDD pins with the buck loaded, bead fitted and shorted" } },
 ]
 
 [[mixer]]

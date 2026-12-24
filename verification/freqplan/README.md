@@ -26,7 +26,7 @@ Four numbers decide how loud a product is at the LNA input:
 
 The declared mixers are the RP2354A (core, clocks and I/O), the SX1268 (SPI and XTA pins), the W5500 die, and the LNA. Every line aggressor reaches the LNA at its own isolation budget, so every pair meets there at least. A product's id names the element that made it, for example `sysclk*3-xtal_mcu*1[rp2354a]`.
 
-The search floor is `analysis.coherent_headroom_db` (10 dB) below the lowest receive threshold, at the LNA input in the worst corner. A product below the threshold passes alone, but hundreds of them on one coincident line add, so the search goes deeper than the threshold. Weaker products are not listed. This is a cut, and it is measured: on the 438.000 MHz line the worst-corner margin is -35.3 dB with no headroom, -36.7 dB at 10 dB, and -40.1 dB at 40 dB. The typical margin, which decides FAIL, stays at 18.3 dB throughout. A deeper search costs run time (about 2 s at 10 dB, 4 s at 20 dB, 38 s at 40 dB).
+The search floor is `analysis.coherent_headroom_db` (10 dB) below the lowest receive threshold, at the LNA input in the worst corner. A product below the threshold passes alone, but hundreds of them on one coincident line add, so the search goes deeper than the threshold. Weaker products are not listed. This is a cut, and it is measured: on the 438.000 MHz line the worst-corner margin is -35.2 dB with no headroom, -36.6 dB at 10 dB, and -40.0 dB at 40 dB. The typical margin, which decides FAIL, stays at 18.3 dB throughout. A deeper search costs run time (about 2 s at 10 dB, 4 s at 20 dB, 38 s at 40 dB).
 
 ## Coincident lines
 
