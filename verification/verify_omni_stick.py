@@ -19,6 +19,7 @@ import json
 import math
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 
@@ -38,8 +39,7 @@ PARAMS: dict[str, P] = {
     "sat_ptx_dbm": P(27.5, 28.5, 29.5, "dBm", "MEAS: Electra RFM98PW on bench power meter 0.7 W, +/-1 dB meter (EST)"),
     "sat_loss_db": P(0.5, 0.5, 0.5, "dB", "EST: satellite feed loss"),
     "sat_nf_db": P(6.0, 7.0, 8.0, "dB", "MEAS-ish: Electra team says RX NF ~7 dB"),
-    "fade_q90_db": P(-8.1, -8.1, -8.1, "dB", "EST: Monte Carlo, tumbling dipole vs CP ground antenna, 90% of packets"),
-    "fade_lin_q50_db": P(-3.9, -3.9, -3.9, "dB", "EST: Monte Carlo, tumbling dipole vs linear ground antenna, 50% of packets"),
+    "ant_model_db": P(-1.0, 0.0, 0.5, "dB", "EST: NEC wire model vs installed antenna (segmentation 0.4 dB, mesh 0.4 dB, feed error 0.2 dB); replaced by calibrated pattern on the mast (R-ANT-1)"),
     "t_sky_k": P(250, 350, 450, "K", "EST: suburban rooftop, ITU-R P.372 man-made noise"),
     "lora_snr_sf8_db": P(-10, -10, -10, "dB", "DS: Semtech SF8 demod SNR"),
     "lora_bw_hz": P(125e3, 125e3, 125e3, "Hz", "SPEC: Electra downlink, PCR LoRaCfg"),
@@ -105,7 +105,7 @@ PARAMS: dict[str, P] = {
     "c_injector": P(10, 14, 20, "$", "EST: 802.3af PoE injector"),
     "c_cable": P(8, 10, 15, "$", "EST: 15 m outdoor Cat6"),
     "c_ant_mono": P(3, 5, 8, "$", "EST: DIY quarter-wave ground plane (TinyGS style)"),
-    "c_ant_kit": P(10, 15, 22, "$", "EST: crossed-dipole kit: JLC hub PCB, 4 elements, reflector, connector"),
+    "c_ant_qfh": P(16, 26, 40, "$", "EST: full-turn self-phased QFH: 2 JLC flex helix panels, 2 FR4 end boards + L-match, 0.55 m of 4 in PVC, radome sleeve, coax + SMA"),
 }
 
 GPIO_MAP = {  # RP2354A has 30 GPIO (DS)
@@ -123,11 +123,19 @@ MCU_GPIO = 30
 
 # ---------------------------------------------------------------- physics helpers
 R_E, F_HZ, K_DBW = 6371.0, 437.4e6, -228.6
-G_CP = [(0, -6), (10, -3), (30, 0), (60, 2), (90, 3)]  # EST crossed dipole / eggbeater over reflector, dBic
-G_MONO = [(0, 0), (10, 0), (20, -0.5), (30, -1.2), (45, -3), (60, -6), (75, -11), (90, -25)]  # EST 1/4-wave ground plane, dBi
 
-# Antenna tiers: (pattern, fade parameter). Tier 1 = monopole, half the packets; tier 2 = crossed-dipole kit, 9 in 10.
-ANT = {"cp": (G_CP, "fade_q90_db"), "mono": (G_MONO, "fade_lin_q50_db")}
+# Antenna tiers from the NEC2 models in antenna/ (SIM). Each table is ground gain x tumbling-dipole
+# polarisation match, as the packet quantile the tier needs: tier 1 monopole, half the packets
+# (q50); tier 2 self-phased quadrifilar helix (QFH), 9 in 10 (q10). Barefoot uplink (R-UL-2) counts half
+# the packets on the QFH ("cp_q50"), like tier 1. Regenerate with antenna/patterns.py.
+_PATTERNS = json.loads((Path(__file__).resolve().parent / "antenna" / "patterns.json").read_text())["variants"]
+ANT_VARIANT = {"mono": ("mono_mast3m_pvc", "link_q50_db"), "cp": ("qfh_mast3m", "link_q10_db"), "cp_q50": ("qfh_mast3m", "link_q50_db")}
+ANT = {k: list(zip(_PATTERNS[name]["el"], _PATTERNS[name][key])) for k, (name, key) in ANT_VARIANT.items()}
+
+
+def ant_db(v, ant: str, el: float) -> float:
+    """Ground antenna gain x satellite polarisation match for the tier's packet quantile."""
+    return interp(ANT[ant], el) + v["ant_model_db"]
 
 
 def db2lin(x: float) -> float:
@@ -170,8 +178,8 @@ def rx_chain(v, two_stage: bool, pa_inline: bool):
         st.append(("PA box RX bypass", -v["pabox_rx_db"], v["pabox_rx_db"]))
     st += [
         ("stub+GDT", -v["stub_db"], v["stub_db"]),
-        ("preselector", -v["presel_db"], v["presel_db"]),
         ("T/R switch", -v["sw_il_db"], v["sw_il_db"]),
+        ("preselector", -v["presel_db"], v["presel_db"]),  # RX side of the switch: TX bypasses it
         ("limiter", -v["lim_db"], v["lim_db"]),
         ("LNA1", v["lna_g_db"], v["lna_nf_db"]),
         ("SAW", -v["saw_il_db"], v["saw_il_db"]),
@@ -200,8 +208,7 @@ def chain_gain(v, two_stage, pa_inline):
 
 
 def dl_margin(v, el, two_stage, pa_inline, ant="cp"):
-    pattern, fade = ANT[ant]
-    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + v[fade] + interp(pattern, el) - fspl_db(el, v["orbit_km"])
+    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + ant_db(v, ant, el) - fspl_db(el, v["orbit_km"])
     t_sys = v["t_sky_k"] + t_of_nf(system_nf(v, two_stage, pa_inline))
     return pr - noise_dbm(t_sys, v["lora_bw_hz"]) - v["lora_snr_sf8_db"]
 
@@ -221,11 +228,13 @@ def dl_min_margin(v, lo_el, hi_el, ant):
 
 
 def stick_port_dbm(v):
-    return v["sx_ptx_dbm"] - v["tx_match_db"] - v["sw_il_db"] - v["presel_db"] - v["stub_db"]
+    # The preselector sits on the RX side of the T/R switch, so TX skips it. TX harmonics stay
+    # filtered by the low-pass filter inside the TX match (tx_match_db).
+    return v["sx_ptx_dbm"] - v["tx_match_db"] - v["sw_il_db"] - v["stub_db"]
 
 
-def ul_margin(v, el, eirp_port_dbm):
-    pr = eirp_port_dbm - v["pigtail_db"] + interp(G_CP, el) + v["fade_q90_db"] - fspl_db(el, v["orbit_km"]) - v["sat_loss_db"]
+def ul_margin(v, el, eirp_port_dbm, ant="cp"):
+    pr = eirp_port_dbm - v["pigtail_db"] + ant_db(v, ant, el) - fspl_db(el, v["orbit_km"]) - v["sat_loss_db"]
     t_sat = 290 + t_of_nf(v["sat_nf_db"])
     return pr - noise_dbm(t_sat, v["lora_bw_hz"]) - v["lora_snr_sf8_db"]
 
@@ -235,9 +244,9 @@ def pa_out(v):
     return v["pa_out_dbm"] - deficit  # linear-gain assumption below compression (EST)
 
 
-def station_cost(v, ant="kit", qty=100):
+def station_cost(v, ant="qfh", qty=100):
     c = v["c_board100"] + v["c_tx"] + v["c_poe"] + v["c_box"] + v["c_rfmisc"] + v["c_injector"] + v["c_cable"]
-    c += v["c_ant_kit"] if ant == "kit" else v["c_ant_mono"]
+    c += v["c_ant_qfh"] if ant == "qfh" else v["c_ant_mono"]
     return c + (v["c_board10_extra"] if qty == 10 else 0)
 
 
@@ -262,7 +271,7 @@ def box_temp(v):
 def nf_budget_db(el=15.0):
     """Largest system NF that still meets R-DL-2 (tier 2) at typical link inputs (derived requirement)."""
     v = {k: p.typ for k, p in PARAMS.items()}
-    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + v["fade_q90_db"] + interp(G_CP, el) - fspl_db(el, v["orbit_km"])
+    pr = v["sat_ptx_dbm"] - v["sat_loss_db"] + ant_db(v, "cp", el) - fspl_db(el, v["orbit_km"])
     n_max = pr - v["lora_snr_sf8_db"]  # noise power that gives 0 dB margin
     t_sys = db2lin(n_max - 30 - K_DBW - lin2db(v["lora_bw_hz"]))
     return lin2db(1 + (t_sys - v["t_sky_k"]) / 290)
@@ -288,14 +297,14 @@ def ds(*names):
 
 
 RX_P = ds("pigtail_db", "stub_db", "presel_db", "sw_il_db", "lim_db", "lna_nf_db", "lna_g_db", "saw_il_db", "split_db", "sx_nf_db")
-DL_P = RX_P + ds("sat_ptx_dbm", "t_sky_k")
-UL_P = ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db", "pigtail_db", "sat_nf_db")
+DL_P = RX_P + ds("sat_ptx_dbm", "t_sky_k", "ant_model_db")
+UL_P = ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db", "pigtail_db", "sat_nf_db", "ant_model_db")
 PWR_P = ds("lna_vdd_ma", "sx_tx_ma", "sx_rx_ma", "w5500_ma", "mcu_ma", "misc_3v3_ma")
 
 CHECKS = [
     Check("R-DL-1", "Tier 1, monopole: worst margin for half of Electra's packets, 10 to 70 deg", "dB",
           lambda v: dl_min_margin(v, 10, 70, "mono"), DL_P, lambda x: x >= 0, ">= 0"),
-    Check("R-DL-2", "Tier 2, crossed-dipole kit: 90% of packets decode above this elevation", "deg",
+    Check("R-DL-2", "Tier 2, QFH: 90% of packets decode above this elevation", "deg",
           lambda v: dl_floor(v), DL_P, lambda x: x <= 15, "<= 15"),
     Check("R-DL-2b", "Tier 2 with the 25 W PA box inline (its RX bypass ahead of the LNA)", "deg",
           lambda v: dl_floor(v, pa_inline=True), DL_P + ds("pabox_rx_db"), lambda x: x <= 15, "<= 15"),
@@ -316,27 +325,27 @@ CHECKS = [
           lambda v: v["sx_ptx_dbm"] - v["tx_match_db"] - v["sw_iso_db"] - v["lim_db"] + v["lna_g_db"], ds("sx_ptx_dbm", "tx_match_db", "sw_iso_db", "lim_db", "lna_g_db"),
           lambda x: x <= 10, "<= 10"),
     Check("R-TX-1", "Barefoot TX power at the antenna connector", "dBm",
-          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db"), lambda x: x >= 19, ">= 19"),
+          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db"), lambda x: x >= 19, ">= 19"),
     Check("R-IF-1", "Drive delivered to the 25 W PA box J2 (needs +30 dBm)", "dBm",
-          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db"), lambda x: x >= 29.5, ">= 29.5"),
-    Check("R-UL-1", "Uplink margin at 20 deg, 90% packets, crossed-dipole kit, through the PA box", "dB",
+          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db"), lambda x: x >= 29.5, ">= 29.5"),
+    Check("R-UL-1", "Uplink margin at 20 deg, 90% packets, QFH, through the PA box", "dB",
           lambda v: ul_margin(v, 20, pa_out(v)), UL_P, lambda x: x >= 6, ">= 6"),
-    Check("R-UL-2", "Barefoot uplink margin at 60 deg, crossed-dipole kit (high passes, bench, close range)", "dB",
-          lambda v: ul_margin(v, 60, stick_port_dbm(v)), UL_P, lambda x: x >= 0, ">= 0"),
+    Check("R-UL-2", "Barefoot uplink margin at 60 deg, half of packets, QFH (high passes, bench, close range)", "dB",
+          lambda v: ul_margin(v, 60, stick_port_dbm(v), "cp_q50"), UL_P, lambda x: x >= 0, ">= 0"),
     Check("R-FQ-1", "Worst frequency error at the receiver as a share of LoRa's BW/4 tolerance (no Doppler correction)", "%",
           lambda v: 100 * (7.67e3 / 3e8 * F_HZ + v["tcxo_ppm"] * 1e-6 * F_HZ) / (v["lora_offset_frac"] * v["lora_bw_hz"]),
           ds("tcxo_ppm"), lambda x: x <= 50, "<= 50"),
     Check("R-PW-1", "Worst-case 5 V load as a share of the 9 W PoE module", "%",
           lambda v: 100 * load_5v_w(v) / v["poe_out_w"], PWR_P, lambda x: x <= 80, "<= 80"),
     Check("R-EN-1", "Air inside the sealed mast box on a hot sunny day (parts rated 85 C, keep 10 K margin)", "C",
-          box_temp, PWR_P + ds("tx_duty", "poe_eff", "t_amb_max_c", "t_solar_k", "box_kpw", "sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db"),
+          box_temp, PWR_P + ds("tx_duty", "poe_eff", "t_amb_max_c", "t_solar_k", "box_kpw", "sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db"),
           lambda x: x <= 75, "<= 75"),
-    Check("R-CO-1", "Station cost, tier 2 (crossed-dipole kit), run of 100", "$",
-          lambda v: station_cost(v, "kit"), COST_P + ("c_ant_kit",), lambda x: x <= 100, "<= 100"),
+    Check("R-CO-1", "Station cost, tier 2 (QFH), run of 100", "$",
+          lambda v: station_cost(v, "qfh"), COST_P + ("c_ant_qfh",), lambda x: x <= 100, "<= 100"),
     Check("R-CO-1a", "Station cost, tier 1 (monopole), run of 100", "$",
           lambda v: station_cost(v, "mono"), COST_P + ("c_ant_mono",), lambda x: x <= 100, "<= 100"),
     Check("R-CO-1alt", "Station cost, tier 2, if built 10 at a time", "$",
-          lambda v: station_cost(v, "kit", 10), COST_P + ("c_ant_kit", "c_board10_extra"), lambda x: x <= 100, "<= 100"),
+          lambda v: station_cost(v, "qfh", 10), COST_P + ("c_ant_qfh", "c_board10_extra"), lambda x: x <= 100, "<= 100"),
     Check("R-SW-1", "MCU flash used (GRC + growth)", "%",
           lambda v: 100 * (v["grc_text_kb"] + v["growth_flash_kb"]) / v["mcu_flash_kb"], ds("growth_flash_kb"), lambda x: x <= 50, "<= 50"),
     Check("R-SW-2", "MCU RAM used (GRC + growth)", "%",

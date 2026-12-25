@@ -1,0 +1,2 @@
+# Full far-field CSVs (~5 MB) are rebuilt by patterns.py; the decks and patterns.json are committed.
+out/*.csv
