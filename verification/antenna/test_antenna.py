@@ -71,13 +71,14 @@ class Models(unittest.TestCase):
     def test_monopole_has_its_overhead_null(self):
         self.assertLess(at("mono_free", "total_mean_dbi", 90), -30)
 
-    def test_self_phased_qfh_matches_50_ohm_on_one_feed(self):
+    def test_self_phased_qfh_matches_50_ohm_on_one_feed_through_its_l_match(self):
         self.assertEqual(models.deck(models.Variant("q", "cp", models.QFH_SP, "")).count("\nEX "), 1)
-        r, x = SUMMARY["qfh_free"]["z_ohm"][0]
-        self.assertLess(abs(complex(r, x) - 50) / abs(complex(r, x) + 50), 0.2)  # VSWR < 1.5
+        z = models.matched(models.QFH_SP, complex(*SUMMARY["qfh_free"]["z_ohm"][0]))
+        self.assertLess(abs(z - 50) / abs(z + 50), 0.2)  # VSWR < 1.5
 
-    def test_self_phased_qfh_beams_up_and_is_circular_overhead(self):
-        self.assertGreater(at("qfh_free", "total_mean_dbi", 90), 3.0)
+    def test_self_phased_qfh_fills_the_sky_and_is_circular_overhead(self):
+        self.assertGreater(at("qfh_free", "rhcp_mean_dbic", 15), 0.0)
+        self.assertGreater(at("qfh_free", "rhcp_mean_dbic", 90), at("qfh_free", "rhcp_mean_dbic", 0))
         self.assertLess(at("qfh_free", "ar_worst_db", 90), 3.0)
 
     def test_every_variant_builds_a_deck(self):

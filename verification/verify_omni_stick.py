@@ -105,7 +105,7 @@ PARAMS: dict[str, P] = {
     "c_injector": P(10, 14, 20, "$", "EST: 802.3af PoE injector"),
     "c_cable": P(8, 10, 15, "$", "EST: 15 m outdoor Cat6"),
     "c_ant_mono": P(3, 5, 8, "$", "EST: DIY quarter-wave ground plane (TinyGS style)"),
-    "c_ant_qfh": P(10, 16, 25, "$", "EST: self-phased QFH: JLC flex helix sheet, 2 FR4 end discs, 100 mm tube, coax + SMA"),
+    "c_ant_qfh": P(16, 26, 40, "$", "EST: full-turn self-phased QFH: 2 JLC flex helix panels, 2 FR4 end boards + L-match, 0.55 m of 4 in PVC, radome sleeve, coax + SMA"),
 }
 
 GPIO_MAP = {  # RP2354A has 30 GPIO (DS)

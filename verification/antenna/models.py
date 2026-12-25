@@ -4,8 +4,8 @@ Each model is a list of NEC cards built from named geometry parameters, so a
 reviewer can change one number and rerun. Units are metres and MHz.
 
 Tier 1: quarter-wave ground plane (TinyGS DIY style), four drooping radials.
-Tier 2: crossed-dipole kit, two half-wave dipoles in quadrature over a square
-        wire-mesh reflector (the kit in PRD #1).
+Tier 2: full-turn self-phased quadrifilar helix on 4 in PVC, one coax feed.
+        The crossed-dipole kit of PRD #1 stays as a comparison variant.
 
 Coordinates: z up, x east. Elevation = 90 deg - NEC theta. phi is NEC phi.
 """
@@ -131,19 +131,26 @@ class Qfh:
 
 @dataclass(frozen=True)
 class SelfPhasedQfh:
-    """Half-turn QFH, one coax feed at the top: a big and a small bifilar loop in parallel.
+    """Self-phased QFH, one coax feed at the top: a tall and a short bifilar loop in parallel.
 
-    The big loop runs inductive and the small one capacitive, which gives the
-    90 deg split without a hybrid. Tops are level at the feed; bottoms are shorted.
+    Both loops wrap the same pipe. The tall loop runs inductive and the short one
+    capacitive, which gives the 90 deg split without a hybrid. Tops are level at
+    the feed; bottoms are shorted. Dimensions are the physical build; the wire model
+    grows them by load_scale, because the PVC pipe, feed boards and radome make the
+    helix act electrically larger (openEMS, issue #29).
     """
 
-    diameter_m: float = 0.097   # mean of the two loops
-    helix_h_m: float = 0.2134
-    split: float = 0.03         # big loop = (1 + split) x, small = (1 - split) x, on D and H
-    twist: int = -1             # helix hand; with the small loop at 0 deg this beams up
-    wire_r_m: float = 0.001     # 2 mm wire, or a ~4 mm flex trace (r = w / 4)
-    n_helix: int = 16
-    feed_len_m: float = 0.01
+    diameter_m: float = 0.1073  # trace centre on 4 in PVC
+    helix_h_m: float = 0.42     # mean loop height
+    split: float = 0.075        # tall loop = (1 + split) x H, short = (1 - split) x H
+    turns: float = 1.0
+    twist: int = -1             # helix hand; with the short loop at 0 deg this beams up
+    wire_r_m: float = 0.0015    # 6 mm flex trace (r = w / 4)
+    n_helix: int = 32
+    feed_len_m: float = 0.011
+    load_scale: float = 1.1     # openEMS: PVC + FR4 end boards + 30 mm sleeve pull resonance 9.1% low
+    shunt_pf: float = 2.7       # feed-board L-match: C across the helix terminals, then
+    series_nh: float = 18.0     # L in series to the coax
     height_m: float = 0.0
 
 
@@ -200,29 +207,41 @@ def _qfh(q: Qfh):
 
 
 def _qfh_self_phased(q: SelfPhasedQfh):
+    k = q.load_scale
     cards, tag = [], 1
-    ztop = q.height_m + q.helix_h_m * (1 + q.split) + 0.02
-    terminals = ((0, 0, ztop), (0, 0, ztop - q.feed_len_m))
+    ztop = q.height_m + k * (q.helix_h_m * (1 + q.split) + 0.022)
+    terminals = ((0, 0, ztop), (0, 0, ztop - k * q.feed_len_m))
+    r = k * q.diameter_m / 2
+    sweep = q.twist * 2 * math.pi * q.turns
     for phi0, scale in ((0.0, 1 - q.split), (math.pi / 2, 1 + q.split)):
-        r, h = q.diameter_m * scale / 2, q.helix_h_m * scale
-        z0 = ztop - q.feed_len_m / 2 - h
+        h = k * q.helix_h_m * scale
+        z0 = ztop - k * q.feed_len_m / 2 - h
         for start, terminal in zip((phi0, phi0 + math.pi), terminals, strict=True):
             pts = [
-                (r * math.cos(start + q.twist * math.pi * i / q.n_helix),
-                 r * math.sin(start + q.twist * math.pi * i / q.n_helix),
+                (r * math.cos(start + sweep * i / q.n_helix),
+                 r * math.sin(start + sweep * i / q.n_helix),
                  z0 + h * i / q.n_helix)
                 for i in range(q.n_helix + 1)
             ]
             for a, b in zip(pts, pts[1:], strict=False):
-                cards.append(_gw(tag, 1, a, b, q.wire_r_m))
+                cards.append(_gw(tag, 1, a, b, k * q.wire_r_m))
                 tag += 1
-            cards.append(_gw(tag, 5, pts[-1], terminal, q.wire_r_m))
+            cards.append(_gw(tag, 5, pts[-1], terminal, k * q.wire_r_m))
             tag += 1
         bottom = (r * math.cos(phi0), r * math.sin(phi0), z0)
-        cards.append(_gw(tag, 7, bottom, (-bottom[0], -bottom[1], z0), q.wire_r_m))
+        cards.append(_gw(tag, 7, bottom, (-bottom[0], -bottom[1], z0), k * q.wire_r_m))
         tag += 1
-    cards.append(_gw(tag, 1, *terminals, q.wire_r_m))
+    cards.append(_gw(tag, 1, *terminals, k * q.wire_r_m))
     return cards, [(tag, 1, 1 + 0j)]
+
+
+def matched(m, z: complex, f_mhz: float = F_MHZ) -> complex:
+    """Impedance the coax sees through the model's feed-board L-match, if it has one."""
+    if not isinstance(m, SelfPhasedQfh):
+        return z
+    w = 2 * math.pi * f_mhz * 1e6
+    zp = 1 / (1 / z + 1j * w * m.shunt_pf * 1e-12)
+    return zp + 1j * w * m.series_nh * 1e-9
 
 
 def _kit_vertical(kv: KitVertical):
@@ -264,8 +283,9 @@ MAST_H = 3.0
 # Half-turn QFH, height/diameter 2.2, loop ~1.05 lambda (near resonance with ideal feeds).
 # twist -1 with -90 deg puts the main lobe up; the mirrored pair gives the same link.
 QFH = Qfh(diameter_m=0.097, helix_h_m=0.2134, twist=-1, phase_deg=-90.0)
-# Tier 2 antenna. Height/diameter 2.2 so the helix artwork (305 x 220 mm) fits one JLC flex panel
-# (234 x 490 mm max); split 0.03 puts the feed at ~45 ohm with the loops in quadrature.
+# Tier 2 antenna: full-turn self-phased QFH on 4 in PVC. The full turn holds the 15 deg coverage
+# limit through PVC, wall and rain tolerances, where a half turn on the same pipe does not (#29).
+# Artwork is 337 x 470 mm: two JLC flex panels (234 x 490 mm max), traces lap-joined at the seams.
 QFH_SP = SelfPhasedQfh()
 
 # The variant set. "typ" is the installation the link check uses; the rest bound it.
@@ -282,8 +302,8 @@ VARIANTS: list[Variant] = [
     Variant("cp_feed_err", "cp", replace(CP, phase_deg=-80.0, amp_ratio=10 ** (-1 / 20)), "kit, hub error 10 deg / 1 dB, free space", ("feed",)),
     Variant("qfh_free", "cp", QFH_SP, "self-phased QFH, one coax feed, free space", ("free",)),
     Variant("qfh_mast3m", "cp", replace(QFH_SP, height_m=MAST_H), "self-phased QFH 3 m over average ground", ("typ",)),
-    Variant("qfh_short2pct", "cp", replace(QFH_SP, diameter_m=0.097 * 0.98, helix_h_m=0.2134 * 0.98, height_m=MAST_H),
-            "self-phased QFH built 2% small (or used 9 MHz low), on the mast", ("build",)),
+    Variant("qfh_short2pct", "cp", replace(QFH_SP, load_scale=QFH_SP.load_scale * 0.98, height_m=MAST_H),
+            "self-phased QFH acting 2% small (short traces or low-eps pipe), on the mast", ("build",)),
     Variant("alt_qfh", "cp", QFH, "half-turn QFH, ideal quadrature feed, free space", ("alt",)),
     Variant("alt_qfh_mast3m", "cp", replace(QFH, height_m=MAST_H), "QFH 3 m over average ground", ("alt",)),
     Variant("alt_lindenblad", "cp", Lindenblad(), "Lindenblad, four 30 deg tilted dipoles, free space", ("alt",)),
