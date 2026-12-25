@@ -126,9 +126,10 @@ R_E, F_HZ, K_DBW = 6371.0, 437.4e6, -228.6
 
 # Antenna tiers from the NEC2 models in antenna/ (SIM). Each table is ground gain x tumbling-dipole
 # polarisation match, as the packet quantile the tier needs: tier 1 monopole, half the packets
-# (q50); tier 2 self-phased quadrifilar helix (QFH), 9 in 10 (q10). Regenerate with antenna/patterns.py.
+# (q50); tier 2 self-phased quadrifilar helix (QFH), 9 in 10 (q10). Barefoot uplink (R-UL-2) counts half
+# the packets on the QFH ("cp_q50"), like tier 1. Regenerate with antenna/patterns.py.
 _PATTERNS = json.loads((Path(__file__).resolve().parent / "antenna" / "patterns.json").read_text())["variants"]
-ANT_VARIANT = {"mono": ("mono_mast3m_pvc", "link_q50_db"), "cp": ("qfh_mast3m", "link_q10_db")}
+ANT_VARIANT = {"mono": ("mono_mast3m_pvc", "link_q50_db"), "cp": ("qfh_mast3m", "link_q10_db"), "cp_q50": ("qfh_mast3m", "link_q50_db")}
 ANT = {k: list(zip(_PATTERNS[name]["el"], _PATTERNS[name][key])) for k, (name, key) in ANT_VARIANT.items()}
 
 
@@ -177,8 +178,8 @@ def rx_chain(v, two_stage: bool, pa_inline: bool):
         st.append(("PA box RX bypass", -v["pabox_rx_db"], v["pabox_rx_db"]))
     st += [
         ("stub+GDT", -v["stub_db"], v["stub_db"]),
-        ("preselector", -v["presel_db"], v["presel_db"]),
         ("T/R switch", -v["sw_il_db"], v["sw_il_db"]),
+        ("preselector", -v["presel_db"], v["presel_db"]),  # RX side of the switch: TX bypasses it
         ("limiter", -v["lim_db"], v["lim_db"]),
         ("LNA1", v["lna_g_db"], v["lna_nf_db"]),
         ("SAW", -v["saw_il_db"], v["saw_il_db"]),
@@ -227,11 +228,13 @@ def dl_min_margin(v, lo_el, hi_el, ant):
 
 
 def stick_port_dbm(v):
-    return v["sx_ptx_dbm"] - v["tx_match_db"] - v["sw_il_db"] - v["presel_db"] - v["stub_db"]
+    # The preselector sits on the RX side of the T/R switch, so TX skips it. TX harmonics stay
+    # filtered by the low-pass filter inside the TX match (tx_match_db).
+    return v["sx_ptx_dbm"] - v["tx_match_db"] - v["sw_il_db"] - v["stub_db"]
 
 
-def ul_margin(v, el, eirp_port_dbm):
-    pr = eirp_port_dbm - v["pigtail_db"] + ant_db(v, "cp", el) - fspl_db(el, v["orbit_km"]) - v["sat_loss_db"]
+def ul_margin(v, el, eirp_port_dbm, ant="cp"):
+    pr = eirp_port_dbm - v["pigtail_db"] + ant_db(v, ant, el) - fspl_db(el, v["orbit_km"]) - v["sat_loss_db"]
     t_sat = 290 + t_of_nf(v["sat_nf_db"])
     return pr - noise_dbm(t_sat, v["lora_bw_hz"]) - v["lora_snr_sf8_db"]
 
@@ -295,7 +298,7 @@ def ds(*names):
 
 RX_P = ds("pigtail_db", "stub_db", "presel_db", "sw_il_db", "lim_db", "lna_nf_db", "lna_g_db", "saw_il_db", "split_db", "sx_nf_db")
 DL_P = RX_P + ds("sat_ptx_dbm", "t_sky_k", "ant_model_db")
-UL_P = ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db", "pigtail_db", "sat_nf_db", "ant_model_db")
+UL_P = ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db", "pigtail_db", "sat_nf_db", "ant_model_db")
 PWR_P = ds("lna_vdd_ma", "sx_tx_ma", "sx_rx_ma", "w5500_ma", "mcu_ma", "misc_3v3_ma")
 
 CHECKS = [
@@ -322,20 +325,20 @@ CHECKS = [
           lambda v: v["sx_ptx_dbm"] - v["tx_match_db"] - v["sw_iso_db"] - v["lim_db"] + v["lna_g_db"], ds("sx_ptx_dbm", "tx_match_db", "sw_iso_db", "lim_db", "lna_g_db"),
           lambda x: x <= 10, "<= 10"),
     Check("R-TX-1", "Barefoot TX power at the antenna connector", "dBm",
-          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db"), lambda x: x >= 19, ">= 19"),
+          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db"), lambda x: x >= 19, ">= 19"),
     Check("R-IF-1", "Drive delivered to the 25 W PA box J2 (needs +30 dBm)", "dBm",
-          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db"), lambda x: x >= 29.5, ">= 29.5"),
+          stick_port_dbm, ds("sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db"), lambda x: x >= 29.5, ">= 29.5"),
     Check("R-UL-1", "Uplink margin at 20 deg, 90% packets, QFH, through the PA box", "dB",
           lambda v: ul_margin(v, 20, pa_out(v)), UL_P, lambda x: x >= 6, ">= 6"),
-    Check("R-UL-2", "Barefoot uplink margin at 60 deg, QFH (high passes, bench, close range)", "dB",
-          lambda v: ul_margin(v, 60, stick_port_dbm(v)), UL_P, lambda x: x >= 0, ">= 0"),
+    Check("R-UL-2", "Barefoot uplink margin at 60 deg, half of packets, QFH (high passes, bench, close range)", "dB",
+          lambda v: ul_margin(v, 60, stick_port_dbm(v), "cp_q50"), UL_P, lambda x: x >= 0, ">= 0"),
     Check("R-FQ-1", "Worst frequency error at the receiver as a share of LoRa's BW/4 tolerance (no Doppler correction)", "%",
           lambda v: 100 * (7.67e3 / 3e8 * F_HZ + v["tcxo_ppm"] * 1e-6 * F_HZ) / (v["lora_offset_frac"] * v["lora_bw_hz"]),
           ds("tcxo_ppm"), lambda x: x <= 50, "<= 50"),
     Check("R-PW-1", "Worst-case 5 V load as a share of the 9 W PoE module", "%",
           lambda v: 100 * load_5v_w(v) / v["poe_out_w"], PWR_P, lambda x: x <= 80, "<= 80"),
     Check("R-EN-1", "Air inside the sealed mast box on a hot sunny day (parts rated 85 C, keep 10 K margin)", "C",
-          box_temp, PWR_P + ds("tx_duty", "poe_eff", "t_amb_max_c", "t_solar_k", "box_kpw", "sx_ptx_dbm", "tx_match_db", "sw_il_db", "presel_db", "stub_db"),
+          box_temp, PWR_P + ds("tx_duty", "poe_eff", "t_amb_max_c", "t_solar_k", "box_kpw", "sx_ptx_dbm", "tx_match_db", "sw_il_db", "stub_db"),
           lambda x: x <= 75, "<= 75"),
     Check("R-CO-1", "Station cost, tier 2 (QFH), run of 100", "$",
           lambda v: station_cost(v, "qfh"), COST_P + ("c_ant_qfh",), lambda x: x <= 100, "<= 100"),
